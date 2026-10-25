@@ -1,5 +1,6 @@
 import * as Print from 'expo-print';
 
+import { DEVELOPER_CREDIT } from '@/components/developer-credit';
 import { customerTypeCopy, receiptCopy } from '@/lib/receipt-copy';
 import { loadPrinter } from '@/storage/printer';
 import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
@@ -23,6 +24,7 @@ export type ReceiptSlipData = {
   currentReading: number;
   usedUnits: number;
   waterCharges: number;
+  fixedCharge: number;
   otherCharges: number;
   total: number;
   dueDate?: string;
@@ -50,7 +52,7 @@ export async function printReceipt58(slip: ReceiptSlipData) {
 
 function pageSize(slip: ReceiptSlipData) {
   const wrapped = Math.ceil((slip.address.length + slip.customerName.length) / 22);
-  const heightMm = 188 + wrapped * 6 + slip.lines.length * 10;
+  const heightMm = 214 + wrapped * 6;
   return {
     width: mmToPrintPx(RECEIPT_PAPER_MM),
     height: mmToPrintPx(heightMm),
@@ -68,8 +70,8 @@ function receiptHtml(slip: ReceiptSlipData, heightMm: number) {
     row(copy.previous.en, copy.previous.ta, formatReading(slip.previousReading)),
     row(copy.newReading.en, copy.newReading.ta, formatReading(slip.currentReading)),
     row(copy.usedUnits.en, copy.usedUnits.ta, formatReading(slip.usedUnits)),
-    ...slip.lines.map((line) => row(lineLabel(line), '', formatLkr(lineAmount(line)))),
     row(copy.waterCharges.en, copy.waterCharges.ta, formatLkr(slip.waterCharges)),
+    row(copy.fixedCharge.en, copy.fixedCharge.ta, formatLkr(slip.fixedCharge)),
     row(copy.otherCharges.en, copy.otherCharges.ta, formatLkr(slip.otherCharges)),
     row(copy.total.en, copy.total.ta, formatLkr(slip.total), true),
   ].join('');
@@ -140,6 +142,9 @@ function receiptHtml(slip: ReceiptSlipData, heightMm: number) {
     <p class="center">${escapeHtml(copy.thankYou.en)}<span class="ta">${escapeHtml(copy.thankYou.ta)}</span></p>
     ${reader}
     ${note}
+    <div class="rule"></div>
+    <p class="center">Developed by</p>
+    <p class="center">${escapeHtml(DEVELOPER_CREDIT)}</p>
   </div>
 </body>
 </html>`;
@@ -150,15 +155,6 @@ function row(en: string, ta: string, value: string, strong = false) {
   const amount = escapeHtml(value);
   const klass = strong ? 'strong' : '';
   return `<div class="row ${klass}"><span>${label}</span><span class="right">${amount}</span></div>`;
-}
-
-function lineLabel(line: PriceLine) {
-  if (line.units > 0) return `${formatReading(line.units)} x ${formatReading(line.ratePerUnit)}`;
-  return line.name;
-}
-
-function lineAmount(line: PriceLine) {
-  return line.units > 0 ? line.charge : line.fixedCharge;
 }
 
 function escapeHtml(value: string) {

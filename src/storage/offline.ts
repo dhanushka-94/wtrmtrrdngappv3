@@ -38,6 +38,7 @@ export type SavedBill = {
   currentReading: number;
   consumption: number;
   waterCharges: number;
+  fixedCharge?: number;
   otherCharges: number;
   total: number;
   dueDate?: string;

@@ -6,6 +6,22 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.8',
+    date: '25 Oct 2026',
+    notes: ['The opening screen uses the AquaBill mark, the estate name, and a short loading cue.'],
+  },
+  {
+    version: '2.0.7',
+    date: '25 Oct 2026',
+    notes: [
+      'Today’s route shows who is still pending and who is already read this month.',
+      'Search can be cleared, and the header shows the connection without a second status above the reader name.',
+      'The menu uses the AquaBill logo and lists the current app version.',
+      'Settings lists printers paired with the phone, next to the test print.',
+      'Receipts show the fixed charge, other charges, and the developer credit.',
+    ],
+  },
+  {
     version: '2.0.0',
     date: '18 Oct 2026',
     notes: [

@@ -1,12 +1,13 @@
 import { Redirect, useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, isOfflineError } from '@/api/client';
 import { getTodayRoute } from '@/api/readings';
 import type { RouteCustomer, TodayRoute } from '@/api/types';
-import { ConnectionBadge, ConnectionStrip, phoneIsOnline } from '@/components/connection-status';
+import { HeaderMenuButton } from '@/components/app-header';
+import { ConnectionBadge, phoneIsOnline } from '@/components/connection-status';
 import { NoticeDialog } from '@/components/notice-dialog';
 import { DeveloperCredit } from '@/components/developer-credit';
 import { MeterScanner, meterNumberFromQr } from '@/components/meter-scan';
@@ -14,7 +15,7 @@ import { BusyScreen } from '@/components/busy-screen';
 import { materialCard, readerColors, waterGradient } from '@/components/reader-ui';
 import { SideMenu } from '@/components/side-menu';
 import { syncQueuedReadings } from '@/lib/billing';
-import { formatDisplayDate, formatReading } from '@/lib/format';
+import { currentColomboMonthLabel, formatDisplayDate, formatReading, isCurrentColomboMonth } from '@/lib/format';
 import { useSession } from '@/state/session';
 import { loadOfflineStore, markReadingsUploaded, pendingReadings, saveRoute } from '@/storage/offline';
 
@@ -26,6 +27,8 @@ export default function RouteScreen() {
   const loadedRoute = useRef(false);
   const [route, setRoute] = useState<TodayRoute | null>(null);
   const [query, setQuery] = useState('');
+  const [readingFilter, setReadingFilter] = useState<ReadingFilter>('all');
+  const [readIds, setReadIds] = useState<Set<number>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export default function RouteScreen() {
   const restoreSaved = useCallback(async () => {
     const saved = await loadOfflineStore();
     setPendingCount(pendingReadings(saved).length);
+    setReadIds(customersReadThisMonth(saved.bills, saved.queue));
     setRouteUpdatedAt(saved.activity.routeUpdatedAt);
     setReadingsUploadedAt(saved.activity.readingsUploadedAt);
     if (saved.route) setRoute(saved.route);
@@ -163,16 +167,10 @@ export default function RouteScreen() {
   useFocusEffect(
     useCallback(() => {
       navigation.setOptions({
-        headerLeft: () => (
-          <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => setMenuOpen(true)} style={styles.menuButton}>
-            <View style={styles.menuBar} />
-            <View style={styles.menuBar} />
-            <View style={styles.menuBar} />
-          </Pressable>
-        ),
+        headerLeft: () => <HeaderMenuButton onPress={() => setMenuOpen(true)} />,
         headerRight: () => (
           <View style={styles.headerStatus}>
-            <ConnectionBadge />
+            <ConnectionBadge tone="onColor" />
           </View>
         ),
       });
@@ -192,16 +190,22 @@ export default function RouteScreen() {
 
   function onScanned(raw: string) {
     setScanning(false);
-    const meter = meterNumberFromQr(raw);
-    const matches = (route?.customers ?? []).filter(
-      (customer) => customer.meter?.meter_number?.toUpperCase() === meter.toUpperCase(),
-    );
-    setQuery(meter);
+    const scanned = raw.trim();
+    const upper = scanned.toUpperCase();
+    const matches = (route?.customers ?? []).filter((customer) => {
+      const meter = customer.meter?.meter_number?.trim().toUpperCase();
+      const account = customer.connection_number?.trim().toUpperCase();
+      return Boolean(
+        (meter && upper.includes(meter)) || (account && account.length > 4 && upper.includes(account)),
+      );
+    });
+    const label = matches.length === 1 ? matches[0].meter?.meter_number || meterNumberFromQr(scanned) : meterNumberFromQr(scanned);
+    setQuery(label);
     if (matches.length === 1) {
       openCustomer(matches[0].id);
       return;
     }
-    setError(matches.length === 0 ? `No customer on today's route for meter ${meter}.` : null);
+    setError(matches.length === 0 ? `No customer on today's route for ${label}.` : null);
   }
 
   const needle = query.trim().toLowerCase();
@@ -212,6 +216,14 @@ export default function RouteScreen() {
       .toLowerCase()
       .includes(needle);
   });
+  const readCustomers = customers.filter((customer) => readThisMonth(customer, readIds));
+  const pendingCustomers = customers.filter((customer) => !readThisMonth(customer, readIds));
+  const sections = (
+    [
+      readingFilter === 'read' ? null : { key: 'pending', title: 'Pending to read', data: pendingCustomers },
+      readingFilter === 'pending' ? null : { key: 'read', title: 'Read this month', data: readCustomers },
+    ] as const
+  ).flatMap((section) => (section ? [section] : []));
 
   if (status !== 'signedIn' || !token) {
     return <Redirect href="/login" />;
@@ -220,7 +232,6 @@ export default function RouteScreen() {
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <ConnectionStrip />
         <Text style={styles.reader}>Hi! {user?.name ?? route?.route_info.reader}</Text>
         <Text style={styles.meta}>
           {route
@@ -230,36 +241,77 @@ export default function RouteScreen() {
         {pendingCount > 0 ? <Text style={styles.pending}>{pendingCount} bill{pendingCount === 1 ? '' : 's'} waiting to sync</Text> : null}
         {syncNote ? <Text style={styles.pending}>{syncNote}</Text> : null}
         <View style={styles.searchRow}>
-          <TextInput
-            accessibilityLabel="Search today’s route"
-            placeholder="Search name, account, phone, or meter"
-            placeholderTextColor={readerColors.muted}
-            value={query}
-            onChangeText={(value) => {
-              setQuery(value);
-              setError((current) => (current?.startsWith('No customer on today') ? null : current));
-            }}
-            style={styles.search}
-          />
+          <View style={styles.searchBox}>
+            <TextInput
+              accessibilityLabel="Search today’s route"
+              placeholder="Search name, account, phone, or meter"
+              placeholderTextColor={readerColors.muted}
+              value={query}
+              onChangeText={(value) => {
+                setQuery(value);
+                setError((current) => (current?.startsWith('No customer on today') ? null : current));
+              }}
+              style={styles.search}
+            />
+            {query.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                hitSlop={8}
+                onPress={() => {
+                  setQuery('');
+                  setError((current) => (current?.startsWith('No customer on today') ? null : current));
+                }}
+                style={styles.clearSearch}>
+                <Text style={styles.clearSearchMark}>×</Text>
+              </Pressable>
+            ) : null}
+          </View>
           <Pressable accessibilityRole="button" android_ripple={{ color: 'rgba(255,255,255,0.24)' }} onPress={() => setScanning(true)} style={[styles.scan, waterGradient]}>
             <Text style={styles.scanLabel}>Scan QR</Text>
           </Pressable>
         </View>
+        {route ? (
+          <View style={styles.filters}>
+            <FilterChip label="All" count={customers.length} selected={readingFilter === 'all'} onPress={() => setReadingFilter('all')} />
+            <FilterChip label="Pending" count={pendingCustomers.length} selected={readingFilter === 'pending'} onPress={() => setReadingFilter('pending')} />
+            <FilterChip label="Read" count={readCustomers.length} selected={readingFilter === 'read'} onPress={() => setReadingFilter('read')} />
+          </View>
+        ) : null}
       </View>
       {loading && !route ? (
         <ActivityIndicator color={readerColors.primary} style={styles.loader} />
       ) : (
-        <FlatList
-          data={customers}
+        <SectionList
+          sections={sections}
           keyExtractor={(item) => String(item.id)}
+          stickySectionHeadersEnabled={false}
           refreshing={refreshing}
           onRefresh={() => updateRoute()}
           contentContainerStyle={{ paddingBottom: insets.bottom + 16, paddingHorizontal: 16 }}
           ListFooterComponent={route ? RouteFooter : undefined}
           ListEmptyComponent={<Text style={styles.empty}>{error ?? 'No customers match that search.'}</Text>}
+          renderSectionHeader={({ section }) => (
+            <Text style={styles.sectionTitle}>
+              {section.title}
+              {section.key === 'read' ? ` · ${currentColomboMonthLabel()}` : ''} · {section.data.length}
+            </Text>
+          )}
+          renderSectionFooter={({ section }) =>
+            section.data.length === 0 ? (
+              <Text style={styles.sectionEmpty}>
+                {needle
+                  ? 'No customers match that search.'
+                  : section.key === 'pending'
+                    ? 'Everyone on this route is read for this month.'
+                    : 'No customers read this month yet.'}
+              </Text>
+            ) : null
+          }
           renderItem={({ item }) => (
             <CustomerRow
               customer={item}
+              read={readThisMonth(item, readIds)}
               onPress={() => openCustomer(item.id)}
             />
           )}
@@ -312,7 +364,7 @@ function RouteFooter() {
   return <DeveloperCredit />;
 }
 
-function CustomerRow({ customer, onPress }: { customer: RouteCustomer; onPress: () => void }) {
+function CustomerRow({ customer, read, onPress }: { customer: RouteCustomer; read: boolean; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" android_ripple={{ color: readerColors.primaryContainer }} onPress={onPress} style={[materialCard, styles.row]}>
       <View style={styles.rowBody}>
@@ -324,11 +376,48 @@ function CustomerRow({ customer, onPress }: { customer: RouteCustomer; onPress: 
         <Text style={styles.account}>{customer.connection_number}</Text>
       </View>
       <View style={styles.readingCol}>
-        <Text style={styles.readingLabel}>Previous</Text>
+        <View style={[styles.statusPill, read ? styles.statusRead : styles.statusPending]}>
+          <Text style={[styles.statusText, read ? styles.statusReadText : styles.statusPendingText]}>{read ? 'Read' : 'Pending'}</Text>
+        </View>
+        <Text style={styles.readingLabel}>{read ? 'This month' : 'Previous'}</Text>
         <Text style={styles.reading}>{formatReading(customer.meter?.current_reading)}</Text>
       </View>
     </Pressable>
   );
+}
+
+function FilterChip({ label, count, selected, onPress }: { label: string; count: number; selected: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.chip, selected && styles.chipSelected]}>
+      <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{label}</Text>
+      <Text style={[styles.chipCount, selected && styles.chipLabelSelected]}>{count}</Text>
+    </Pressable>
+  );
+}
+
+type ReadingFilter = 'all' | 'pending' | 'read';
+
+function readThisMonth(customer: RouteCustomer, readIds: Set<number>) {
+  return readIds.has(customer.id) || isCurrentColomboMonth(customer.last_reading?.date);
+}
+
+function customersReadThisMonth(
+  bills: { customerId: number; readingDate: string; issuedAt: string }[],
+  queue: { customerId: number; readingDate: string; offlineTimestamp: string; status: string }[],
+) {
+  const ids = new Set<number>();
+  for (const bill of bills) {
+    if (isCurrentColomboMonth(bill.readingDate) || isCurrentColomboMonth(bill.issuedAt)) ids.add(bill.customerId);
+  }
+  for (const reading of queue) {
+    if (reading.status === 'failed') continue;
+    if (isCurrentColomboMonth(reading.readingDate) || isCurrentColomboMonth(reading.offlineTimestamp)) ids.add(reading.customerId);
+  }
+  return ids;
 }
 
 const styles = StyleSheet.create({
@@ -365,14 +454,77 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  searchBox: {
+    flex: 1,
+    justifyContent: 'center',
+  },
   search: {
     backgroundColor: readerColors.surfaceContainer,
     borderRadius: 28,
     color: readerColors.text,
-    flex: 1,
     fontSize: 16,
     minHeight: 56,
-    paddingHorizontal: 20,
+    paddingLeft: 20,
+    paddingRight: 48,
+  },
+  clearSearch: {
+    alignItems: 'center',
+    backgroundColor: readerColors.line,
+    borderRadius: 14,
+    height: 28,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 14,
+    width: 28,
+  },
+  clearSearchMark: {
+    color: readerColors.text,
+    fontSize: 20,
+    lineHeight: 22,
+    marginTop: -2,
+  },
+  filters: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  chip: {
+    alignItems: 'center',
+    backgroundColor: readerColors.surfaceContainer,
+    borderRadius: 20,
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'center',
+    minHeight: 40,
+    paddingHorizontal: 10,
+  },
+  chipSelected: {
+    backgroundColor: readerColors.primary,
+  },
+  chipLabel: {
+    color: readerColors.text,
+    fontWeight: '600',
+  },
+  chipCount: {
+    color: readerColors.muted,
+    fontWeight: '700',
+  },
+  chipLabelSelected: {
+    color: readerColors.onPrimary,
+  },
+  sectionTitle: {
+    color: readerColors.text,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    marginBottom: 8,
+    marginTop: 8,
+    textTransform: 'uppercase',
+  },
+  sectionEmpty: {
+    color: readerColors.muted,
+    marginBottom: 12,
   },
   scan: {
     alignItems: 'center',
@@ -416,6 +568,28 @@ const styles = StyleSheet.create({
   },
   readingCol: {
     alignItems: 'flex-end',
+    gap: 4,
+  },
+  statusPill: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  statusRead: {
+    backgroundColor: readerColors.okContainer,
+  },
+  statusPending: {
+    backgroundColor: readerColors.warningContainer,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  statusReadText: {
+    color: readerColors.ok,
+  },
+  statusPendingText: {
+    color: readerColors.warning,
   },
   readingLabel: {
     color: readerColors.muted,
@@ -440,19 +614,6 @@ const styles = StyleSheet.create({
     color: readerColors.muted,
     fontSize: 12,
     marginTop: 6,
-  },
-  menuButton: {
-    gap: 4,
-    justifyContent: 'center',
-    marginLeft: 12,
-    minHeight: 44,
-    minWidth: 44,
-  },
-  menuBar: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 2,
-    height: 2,
-    width: 18,
   },
   headerStatus: {
     marginRight: 12,

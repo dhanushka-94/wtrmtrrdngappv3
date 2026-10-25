@@ -7,6 +7,24 @@ export function todayInColombo(now = new Date()) {
   }).format(now);
 }
 
+export function isCurrentColomboMonth(value: string | null | undefined, now = new Date()) {
+  if (!value) return false;
+  const month = todayInColombo(now).slice(0, 7);
+  const plain = value.trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(plain)) return plain.slice(0, 7) === month;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return false;
+  return todayInColombo(date).slice(0, 7) === month;
+}
+
+export function currentColomboMonthLabel(now = new Date()) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Colombo',
+    month: 'long',
+    year: 'numeric',
+  }).format(now);
+}
+
 export function msUntilNextColomboMidnight(now = new Date()) {
   const [year, month, day] = todayInColombo(now).split('-').map(Number);
   const next = new Date(Date.UTC(year, month - 1, day + 1));

@@ -1,26 +1,53 @@
 import { Redirect, useFocusEffect } from 'expo-router';
 import * as Print from 'expo-print';
 import { useCallback, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ErrorText, PrimaryButton, materialCard, readerColors } from '@/components/reader-ui';
 import { RECEIPT_PAPER_MM } from '@/lib/receipt-slip';
 import { useSession } from '@/state/session';
+import { listConnectedPrinters, type ConnectedPrinter } from 'connected-printers';
 import { clearPrinter, loadPrinter, savePrinter, type SavedPrinter } from '@/storage/printer';
 
 export default function SettingsScreen() {
   const { status } = useSession();
   const insets = useSafeAreaInsets();
   const [printer, setPrinter] = useState<SavedPrinter | null>(null);
+  const [devices, setDevices] = useState<ConnectedPrinter[]>([]);
+  const [printerNote, setPrinterNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
+  const refreshPrinters = useCallback(async () => {
+    const saved = await loadPrinter();
+    setPrinter(saved);
+    if (Platform.OS !== 'android') {
+      setDevices(saved ? [{ name: saved.name, address: saved.url ?? '', connected: true }] : []);
+      return;
+    }
+    try {
+      const permission = PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT;
+      const already = await PermissionsAndroid.check(permission);
+      const allowed = already || (await PermissionsAndroid.request(permission)) === PermissionsAndroid.RESULTS.GRANTED;
+      if (!allowed) {
+        setDevices([]);
+        setPrinterNote('Allow Bluetooth access to see printers paired with this phone.');
+        return;
+      }
+      setPrinterNote(null);
+      setDevices(await listConnectedPrinters());
+    } catch {
+      setDevices([]);
+      setPrinterNote('Could not read paired printers.');
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      loadPrinter().then(setPrinter);
-    }, []),
+      refreshPrinters();
+    }, [refreshPrinters]),
   );
 
   async function onChoosePrinter() {
@@ -84,6 +111,20 @@ export default function SettingsScreen() {
         </Text>
         <ErrorText message={error} />
         {note ? <Text style={styles.note}>{note}</Text> : null}
+        <Text style={styles.listLabel}>Connected printers</Text>
+        {devices.length === 0 ? (
+          <Text style={styles.empty}>{printerNote ?? 'None connected. Pair the 58mm printer in the phone’s Bluetooth settings.'}</Text>
+        ) : (
+          devices.map((device) => (
+            <View key={`${device.address}-${device.name}`} style={styles.printerRow}>
+              <View style={[styles.dot, device.connected ? styles.dotOn : styles.dotOff]} />
+              <View style={styles.printerCopy}>
+                <Text style={styles.printerName}>{device.name}</Text>
+                <Text style={styles.printerState}>{device.connected ? 'Connected' : 'Paired'}</Text>
+              </View>
+            </View>
+          ))
+        )}
         {ios ? (
           <PrimaryButton label={busy ? 'Opening…' : printer ? 'Change printer' : 'Choose printer'} disabled={busy} onPress={onChoosePrinter} />
         ) : (
@@ -148,6 +189,48 @@ const styles = StyleSheet.create({
     color: readerColors.ok,
     fontWeight: '500',
     marginBottom: 12,
+  },
+  listLabel: {
+    color: readerColors.text,
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  empty: {
+    color: readerColors.muted,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  printerRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  dot: {
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  dotOn: {
+    backgroundColor: readerColors.ok,
+  },
+  dotOff: {
+    backgroundColor: readerColors.muted,
+  },
+  printerCopy: {
+    flex: 1,
+  },
+  printerName: {
+    color: readerColors.text,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  printerState: {
+    color: readerColors.muted,
+    fontSize: 13,
+    marginTop: 1,
   },
   forgetButton: {
     alignItems: 'center',

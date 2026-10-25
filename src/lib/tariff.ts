@@ -20,6 +20,8 @@ export type TariffTable = {
 
 export type PriceLine = {
   name: string;
+  /** Units this line actually covers, such as "0-5 units". */
+  range?: string;
   units: number;
   ratePerUnit: number;
   charge: number;
@@ -30,6 +32,7 @@ export type PriceResult = {
   customerType: string;
   consumption: number;
   waterCharges: number;
+  fixedCharge: number;
   otherCharges: number;
   total: number;
   currency: string;
@@ -41,31 +44,24 @@ export function consumptionBetween(currentReading: number, previousReading: numb
 }
 
 export function priceConsumption(table: TariffTable, customerType: string, consumption: number): PriceResult | null {
-  const group = table.tariffs.find((item) => item.customer_type === customerType);
+  const group = findTariffGroup(table, customerType);
   if (!group) return null;
 
   const units = Math.max(0, consumption);
   const fixed = group.slabs.find((slab) => slab.tier_from === 0 && slab.tier_to === 0);
-  const otherCharges = roundMoney(Number(fixed?.fixed_charge ?? 0));
-  const fixedLine: PriceLine | null = fixed
-    ? {
-        name: fixed.name || 'Fixed charge',
-        units: 0,
-        ratePerUnit: 0,
-        charge: 0,
-        fixedCharge: otherCharges,
-      }
-    : null;
+  const fixedCharge = roundMoney(Number(fixed?.fixed_charge ?? 0));
+  const otherCharges = 0;
 
   if (units === 0) {
     return {
       customerType,
       consumption: 0,
       waterCharges: 0,
+      fixedCharge,
       otherCharges,
-      total: otherCharges,
+      total: roundMoney(fixedCharge + otherCharges),
       currency: table.currency || 'LKR',
-      lines: fixedLine ? [fixedLine] : [],
+      lines: [],
     };
   }
 
@@ -86,6 +82,7 @@ export function priceConsumption(table: TariffTable, customerType: string, consu
     const charge = roundMoney(slabUnits * Number(slab.rate_per_unit));
     lines.push({
       name: slab.name || `${slab.tier_from}+`,
+      range: unitRange(slab.tier_from, slab.tier_to, end),
       units: slabUnits,
       ratePerUnit: Number(slab.rate_per_unit),
       charge,
@@ -99,11 +96,38 @@ export function priceConsumption(table: TariffTable, customerType: string, consu
     customerType,
     consumption: units,
     waterCharges,
+    fixedCharge,
     otherCharges,
-    total: roundMoney(waterCharges + otherCharges),
+    total: roundMoney(waterCharges + fixedCharge + otherCharges),
     currency: table.currency || 'LKR',
     lines,
   };
+}
+
+function findTariffGroup(table: TariffTable, customerType: string) {
+  const groups = table.tariffs ?? [];
+  const exact = groups.find((item) => item.customer_type === customerType);
+  if (exact) return exact;
+
+  const wanted = normalizeType(customerType);
+  const sameName = groups.find((item) => normalizeType(item.customer_type) === wanted);
+  if (sameName) return sameName;
+
+  if (wanted === 'residential' || wanted === 'domestic' || wanted === 'nonstaff') {
+    return groups.find((item) => normalizeType(item.customer_type) === 'nonstaff') ?? null;
+  }
+  return null;
+}
+
+function unitRange(tierFrom: number, tierTo: number | null, consumedEnd: number) {
+  const from = Number(tierFrom);
+  const to = tierTo == null ? consumedEnd : Math.min(Number(tierTo), consumedEnd);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return '';
+  return from === to ? `${from} unit` : `${from}-${to} units`;
+}
+
+function normalizeType(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 function roundMoney(value: number) {

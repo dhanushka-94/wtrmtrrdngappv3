@@ -1,15 +1,14 @@
 import { router } from 'expo-router';
-import { useEffect, useRef } from 'react';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ConnectionBadge } from '@/components/connection-status';
-import { APP_BRAND, APP_TAGLINE } from '@/components/developer-credit';
-import { readerColors, waterGradient } from '@/components/reader-ui';
+import { APP_LOGO } from '@/components/developer-credit';
+import { readerColors } from '@/components/reader-ui';
 import { APP_VERSION, versionLabel } from '@/lib/changelog';
 import { formatActivityStamp } from '@/lib/format';
 
-const MENU_WIDTH = 312;
+const MENU_WIDTH = 300;
 
 export function SideMenu({
   open,
@@ -38,63 +37,111 @@ export function SideMenu({
 }) {
   const insets = useSafeAreaInsets();
   const slide = useRef(new Animated.Value(-MENU_WIDTH)).current;
+  const fade = useRef(new Animated.Value(0)).current;
+  const openRef = useRef(open);
+  const [shown, setShown] = useState(open);
   const busy = routeBusy || uploadBusy;
+  const name = readerName?.trim() || 'Meter reader';
+  const waiting = pendingCount > 0 ? `${pendingCount} waiting to send` : 'Nothing waiting to send';
+
+  openRef.current = open;
 
   useEffect(() => {
-    Animated.timing(slide, {
-      toValue: open ? 0 : -MENU_WIDTH,
-      duration: 220,
-      useNativeDriver: true,
-    }).start();
-  }, [open, slide]);
+    if (open) setShown(true);
+  }, [open]);
 
-  function openScreen(path: '/settings' | '/about' | '/changelog') {
+  useEffect(() => {
+    if (!shown) return;
+    const opening = openRef.current;
+    Animated.parallel([
+      Animated.timing(slide, {
+        toValue: opening ? 0 : -MENU_WIDTH,
+        duration: opening ? 240 : 180,
+        easing: opening ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(fade, {
+        toValue: opening ? 1 : 0,
+        duration: opening ? 200 : 140,
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished && !openRef.current) setShown(false);
+    });
+  }, [fade, open, shown, slide]);
+
+  function openScreen(path: '/settings' | '/about' | '/changelog' | '/rates') {
     onClose();
     router.push(path);
   }
 
+  if (!shown) return null;
+
   return (
-    <Modal transparent visible={open} animationType="none" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Animated.View style={[styles.panel, { paddingBottom: insets.bottom + 8, transform: [{ translateX: slide }] }]}>
-          <View style={[styles.brand, waterGradient, { paddingTop: insets.top + 20 }]}>
-            <Text style={styles.title}>{APP_BRAND}</Text>
-            <Text style={styles.tagline}>{APP_TAGLINE}</Text>
-            <Text style={styles.subtitle}>{readerName ?? 'Meter reading'}</Text>
-            <View style={styles.status}>
-              <ConnectionBadge />
+    <Modal transparent visible animationType="none" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.root}>
+        <Animated.View style={[styles.backdrop, { opacity: fade }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={onClose} style={styles.dismiss} />
+        </Animated.View>
+        <Animated.View
+          style={[
+            styles.panel,
+            { paddingBottom: Math.max(insets.bottom, 8), transform: [{ translateX: slide }] },
+          ]}>
+          <View style={[styles.header, { paddingTop: insets.top + 18 }]}>
+            <Image accessibilityLabel="AquaBill" source={APP_LOGO} style={styles.logo} resizeMode="contain" />
+            <View style={styles.headerCopy}>
+              <Text numberOfLines={1} style={styles.reader}>
+                {name}
+              </Text>
+              <Text style={styles.brand}>AquaBill</Text>
             </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close menu" hitSlop={8} onPress={onClose} style={styles.close}>
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
           </View>
-          <ScrollView contentContainerStyle={styles.list}>
-            <Text style={styles.section}>Work</Text>
-            <MenuRow
-              label="Update route"
-              detail={`Download today’s customers\n${stampLine('Last updated', routeUpdatedAt)}`}
-              disabled={busy}
-              onPress={() => {
-                onClose();
-                onUpdateRoute();
-              }}
-            />
-            <MenuRow
-              label="Upload readings"
-              detail={`${pendingCount === 0 ? 'No readings waiting' : `${pendingCount} reading${pendingCount === 1 ? '' : 's'} waiting`}\n${stampLine('Last uploaded', readingsUploadedAt)}`}
-              disabled={busy}
-              onPress={() => {
-                onClose();
-                onUploadReadings();
-              }}
-            />
-            <Text style={styles.section}>App</Text>
-            <MenuRow label="Settings" detail="Printer connection" onPress={() => openScreen('/settings')} />
-            <MenuRow label="Changelog" detail={versionLabel(APP_VERSION)} onPress={() => openScreen('/changelog')} />
-            <MenuRow label="About" detail="App details and contacts" onPress={() => openScreen('/about')} />
+
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+            <Text style={styles.section}>Today</Text>
+            <View style={styles.group}>
+              <MenuItem
+                mark="↓"
+                label="Update route"
+                detail="Download today’s customers"
+                stamp={stampLine('Updated', routeUpdatedAt)}
+                disabled={busy}
+                onPress={() => {
+                  onClose();
+                  onUpdateRoute();
+                }}
+              />
+              <MenuItem
+                mark="↑"
+                label="Upload readings"
+                detail={waiting}
+                stamp={stampLine('Sent', readingsUploadedAt)}
+                badge={pendingCount > 0 ? String(pendingCount) : undefined}
+                disabled={busy}
+                onPress={() => {
+                  onClose();
+                  onUploadReadings();
+                }}
+              />
+              <MenuItem mark="Rs" label="Rates" detail="Tariff for this estate" disabled={busy} onPress={() => openScreen('/rates')} last />
+            </View>
+
+            <Text style={styles.section}>More</Text>
+            <View style={styles.group}>
+              <MenuItem label="Settings" detail="Printer" onPress={() => openScreen('/settings')} />
+              <MenuItem label="Changelog" detail={versionLabel(APP_VERSION)} onPress={() => openScreen('/changelog')} />
+              <MenuItem label="About" detail="App and contacts" onPress={() => openScreen('/about')} last />
+            </View>
           </ScrollView>
+
           <Pressable accessibilityRole="button" onPress={onSignOut} style={styles.signOut}>
             <Text style={styles.signOutText}>Log out</Text>
           </Pressable>
         </Animated.View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={onClose} style={styles.dismiss} />
       </View>
     </Modal>
   );
@@ -102,18 +149,26 @@ export function SideMenu({
 
 function stampLine(label: string, value: string | null | undefined) {
   const stamp = formatActivityStamp(value);
-  return stamp ? `${label} ${stamp}` : `${label} not yet`;
+  return stamp ? `${label} ${stamp}` : null;
 }
 
-function MenuRow({
+function MenuItem({
+  mark,
   label,
   detail,
+  stamp,
+  badge,
   disabled,
+  last,
   onPress,
 }: {
+  mark?: string;
   label: string;
-  detail: string;
+  detail?: string | null;
+  stamp?: string | null;
+  badge?: string;
   disabled?: boolean;
+  last?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -123,99 +178,183 @@ function MenuRow({
       android_ripple={{ color: readerColors.primaryContainer }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.row, disabled && styles.rowDisabled]}>
-      <View style={styles.rowCopy}>
-        <Text style={styles.rowLabel}>{label}</Text>
-        <Text style={styles.rowDetail}>{detail}</Text>
+      style={({ pressed }) => [styles.item, !last && styles.itemGap, pressed && styles.itemPressed, disabled && styles.disabled]}>
+      {mark ? (
+        <View style={styles.mark}>
+          <Text style={styles.markText}>{mark}</Text>
+        </View>
+      ) : null}
+      <View style={styles.itemCopy}>
+        <Text style={styles.itemLabel}>{label}</Text>
+        {detail ? <Text style={styles.itemDetail}>{detail}</Text> : null}
+        {stamp ? <Text style={styles.itemStamp}>{stamp}</Text> : null}
       </View>
-      <Text style={styles.chevron}>›</Text>
+      {badge ? (
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>{badge}</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    backgroundColor: 'rgba(23, 29, 30, 0.46)',
+  root: {
     flex: 1,
-    flexDirection: 'row',
   },
-  panel: {
-    backgroundColor: readerColors.card,
-    elevation: 3,
-    width: MENU_WIDTH,
+  backdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(18, 48, 56, 0.36)',
   },
   dismiss: {
     flex: 1,
   },
+  panel: {
+    backgroundColor: readerColors.background,
+    borderBottomRightRadius: 24,
+    borderTopRightRadius: 24,
+    bottom: 0,
+    elevation: 8,
+    left: 0,
+    overflow: 'hidden',
+    position: 'absolute',
+    shadowColor: readerColors.text,
+    shadowOffset: { width: 4, height: 0 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    top: 0,
+    width: MENU_WIDTH,
+  },
+  header: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    gap: 12,
+    paddingBottom: 16,
+    paddingHorizontal: 16,
+  },
+  logo: {
+    height: 40,
+    width: 40,
+  },
+  headerCopy: {
+    flex: 1,
+  },
+  reader: {
+    color: readerColors.text,
+    fontSize: 18,
+    fontWeight: '600',
+  },
   brand: {
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-  },
-  title: {
-    color: readerColors.onPrimary,
-    fontSize: 22,
-    fontWeight: '500',
-  },
-  tagline: {
-    color: 'rgba(255,255,255,0.92)',
+    color: readerColors.muted,
     fontSize: 13,
-    lineHeight: 18,
-    marginTop: 6,
+    marginTop: 1,
   },
-  subtitle: {
-    color: 'rgba(255,255,255,0.84)',
-    marginTop: 8,
+  close: {
+    alignItems: 'center',
+    backgroundColor: readerColors.surfaceContainer,
+    borderRadius: 16,
+    height: 32,
+    justifyContent: 'center',
+    width: 32,
   },
-  status: {
-    alignItems: 'flex-start',
-    marginTop: 14,
+  closeText: {
+    color: readerColors.text,
+    fontSize: 22,
+    lineHeight: 24,
+  },
+  scroll: {
+    flex: 1,
   },
   list: {
     paddingBottom: 12,
-    paddingTop: 8,
+    paddingTop: 16,
   },
   section: {
     color: readerColors.muted,
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '700',
     letterSpacing: 0.6,
-    marginTop: 12,
+    marginBottom: 8,
     paddingHorizontal: 20,
     textTransform: 'uppercase',
   },
-  row: {
+  group: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    marginBottom: 8,
+    marginHorizontal: 12,
+    paddingVertical: 4,
+  },
+  item: {
     alignItems: 'center',
+    borderRadius: 12,
     flexDirection: 'row',
     gap: 12,
-    minHeight: 64,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    marginHorizontal: 4,
+    minHeight: 56,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
   },
-  rowDisabled: {
-    opacity: 0.45,
+  itemGap: {
+    marginBottom: 0,
   },
-  rowCopy: {
+  itemPressed: {
+    backgroundColor: readerColors.primaryContainer,
+  },
+  mark: {
+    alignItems: 'center',
+    backgroundColor: readerColors.primaryContainer,
+    borderRadius: 10,
+    height: 36,
+    justifyContent: 'center',
+    width: 36,
+  },
+  markText: {
+    color: readerColors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  itemCopy: {
     flex: 1,
   },
-  rowLabel: {
+  itemLabel: {
     color: readerColors.text,
     fontSize: 16,
     fontWeight: '500',
   },
-  rowDetail: {
+  itemDetail: {
     color: readerColors.muted,
+    fontSize: 13,
     marginTop: 2,
   },
-  chevron: {
+  itemStamp: {
     color: readerColors.muted,
-    fontSize: 22,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  badge: {
+    alignItems: 'center',
+    backgroundColor: readerColors.warningContainer,
+    borderRadius: 11,
+    minWidth: 22,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  badgeText: {
+    color: readerColors.warning,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  disabled: {
+    opacity: 0.45,
   },
   signOut: {
-    alignItems: 'center',
     borderTopColor: readerColors.line,
     borderTopWidth: StyleSheet.hairlineWidth,
-    marginHorizontal: 20,
-    paddingVertical: 16,
+    justifyContent: 'center',
+    marginHorizontal: 16,
+    minHeight: 52,
   },
   signOutText: {
     color: readerColors.danger,

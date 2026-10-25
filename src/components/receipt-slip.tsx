@@ -1,9 +1,9 @@
 import { useWindowDimensions, StyleSheet, Text, View } from 'react-native';
 
+import { DEVELOPER_CREDIT } from '@/components/developer-credit';
 import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
 import { customerTypeCopy, receiptCopy } from '@/lib/receipt-copy';
 import { RECEIPT_PAPER_MM, type ReceiptSlipData } from '@/lib/receipt-slip';
-import type { PriceLine } from '@/lib/tariff';
 
 const PAPER_DP = (RECEIPT_PAPER_MM / 25.4) * 160;
 
@@ -36,10 +36,8 @@ export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
         <SlipRow en={copy.previous.en} ta={copy.previous.ta} value={formatReading(slip.previousReading)} />
         <SlipRow en={copy.newReading.en} ta={copy.newReading.ta} value={formatReading(slip.currentReading)} />
         <SlipRow en={copy.usedUnits.en} ta={copy.usedUnits.ta} value={formatReading(slip.usedUnits)} />
-        {slip.lines.map((line) => (
-          <SlipRow key={`${line.name}-${line.ratePerUnit}-${line.units}`} en={lineLabel(line)} ta="" value={formatLkr(lineAmount(line))} />
-        ))}
         <SlipRow en={copy.waterCharges.en} ta={copy.waterCharges.ta} value={formatLkr(slip.waterCharges)} />
+        <SlipRow en={copy.fixedCharge.en} ta={copy.fixedCharge.ta} value={formatLkr(slip.fixedCharge)} />
         <SlipRow en={copy.otherCharges.en} ta={copy.otherCharges.ta} value={formatLkr(slip.otherCharges)} />
         <SlipRow en={copy.total.en} ta={copy.total.ta} value={formatLkr(slip.total)} strong />
         <Rule />
@@ -47,6 +45,9 @@ export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
         <Bilingual center en={copy.thankYou.en} ta={copy.thankYou.ta} />
         {slip.readerName ? <Bilingual center en={`${copy.reader.en} ${slip.readerName}`} ta={copy.reader.ta} /> : null}
         {slip.offlineNote ? <Bilingual center en={copy.savedOnPhone.en} ta={copy.savedOnPhone.ta} /> : null}
+        <Rule />
+        <Text style={styles.center}>Developed by</Text>
+        <Text style={styles.center}>{DEVELOPER_CREDIT}</Text>
       </View>
     </View>
   );
@@ -75,15 +76,6 @@ function SlipRow({ en, ta, value, strong }: { en: string; ta: string; value: str
       <Text style={[styles.rowValue, strong && styles.strong]}>{value}</Text>
     </View>
   );
-}
-
-function lineLabel(line: PriceLine) {
-  if (line.units > 0) return `${formatReading(line.units)} × ${formatReading(line.ratePerUnit)}`;
-  return line.name;
-}
-
-function lineAmount(line: PriceLine) {
-  return line.units > 0 ? line.charge : line.fixedCharge;
 }
 
 const styles = StyleSheet.create({

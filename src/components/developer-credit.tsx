@@ -2,7 +2,8 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { readerColors } from '@/components/reader-ui';
 
-export const OLEXTO_LOGO = require('@/assets/images/olexto-logo.png');
+export const APP_LOGO = require('@/assets/images/app-logo.png');
+export const OLEXTO_LOGO = APP_LOGO;
 
 export const DEVELOPER_CREDIT = 'olexto Digital Solutions (Pvt) Ltd';
 export const APP_BRAND = 'AquaBill by olexto';

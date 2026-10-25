@@ -28,15 +28,16 @@ const LABELS: Record<ConnectionState, string> = {
   checking: 'Checking',
 };
 
-export function ConnectionBadge() {
+export function ConnectionBadge({ tone = 'light' }: { tone?: 'light' | 'onColor' }) {
   const state = useConnectionState();
+  const onColor = tone === 'onColor';
   return (
     <View
       accessibilityRole="text"
       accessibilityLabel={`Connection: ${LABELS[state]}`}
-      style={styles.badge}>
+      style={[styles.badge, onColor && styles.badgeOnColor]}>
       <View style={[styles.dot, dotStyle(state)]} />
-      <Text style={[styles.badgeLabel, labelStyle(state)]}>{LABELS[state]}</Text>
+      <Text style={[styles.badgeLabel, onColor ? styles.labelOnColor : labelStyle(state)]}>{LABELS[state]}</Text>
     </View>
   );
 }
@@ -93,9 +94,16 @@ const styles = StyleSheet.create({
     minHeight: 28,
     paddingHorizontal: 10,
   },
+  badgeOnColor: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderColor: 'rgba(255,255,255,0.28)',
+  },
   badgeLabel: {
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  labelOnColor: {
+    color: '#FFFFFF',
   },
   dot: {
     borderRadius: 999,

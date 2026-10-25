@@ -1,15 +1,16 @@
-import { Redirect, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Redirect, router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, isOfflineError } from '@/api/client';
 import { getCustomer } from '@/api/readings';
 import type { CustomerDetail, MeterCondition, ReadingAccuracy } from '@/api/types';
-import { ConnectionStrip } from '@/components/connection-status';
+import { HeaderAction } from '@/components/app-header';
+import { ConnectionBadge, ConnectionStrip } from '@/components/connection-status';
 import { DeveloperCredit } from '@/components/developer-credit';
-import { ReceiptSlip } from '@/components/receipt-slip';
 import { ErrorText, Field, materialCard, PrimaryButton, readerColors } from '@/components/reader-ui';
+import { ReceiptSlip } from '@/components/receipt-slip';
 import { issueReading, refreshTariffs, type IssuedReceipt } from '@/lib/billing';
 import { formatColomboDateTime, formatDisplayDate, formatReading, numericReading, readingBlockReason, todayInColombo } from '@/lib/format';
 import { printReceipt58, type ReceiptSlipData } from '@/lib/receipt-slip';
@@ -54,6 +55,17 @@ export default function CustomerScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [tariffs, setTariffs] = useState<TariffTable | null>(null);
   const [usingSavedCopy, setUsingSavedCopy] = useState(false);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <View style={styles.headerActions}>
+          <HeaderAction label="Home" onPress={() => router.navigate('/')} />
+          <ConnectionBadge tone="onColor" />
+        </View>
+      ),
+    });
+  }, [navigation]);
 
   const load = useCallback(async () => {
     if (!token || !Number.isFinite(customerId)) {
@@ -173,6 +185,7 @@ export default function CustomerScreen() {
         currentReading: issued.currentReading,
         consumption: issued.consumption,
         waterCharges: issued.waterCharges,
+        fixedCharge: issued.fixedCharge,
         otherCharges: issued.otherCharges,
         total: issued.total,
         dueDate: issued.dueDate,
@@ -358,6 +371,7 @@ function slipForCustomer(
   price: {
     consumption: number;
     waterCharges: number;
+    fixedCharge: number;
     otherCharges: number;
     total: number;
     lines: PriceResult['lines'];
@@ -389,6 +403,7 @@ function slipForCustomer(
     currentReading: extra.currentReading,
     usedUnits: price.consumption,
     waterCharges: price.waterCharges,
+    fixedCharge: price.fixedCharge,
     otherCharges: price.otherCharges,
     total: price.total,
     dueDate: extra.dueDate,
@@ -414,6 +429,7 @@ function slipForSaved(bill: SavedBill): ReceiptSlipData {
     currentReading: bill.currentReading,
     usedUnits: bill.consumption,
     waterCharges: bill.waterCharges,
+    fixedCharge: bill.fixedCharge ?? 0,
     otherCharges: bill.otherCharges,
     total: bill.total,
     dueDate: bill.dueDate,
@@ -493,6 +509,12 @@ const styles = StyleSheet.create({
     color: readerColors.primary,
     fontWeight: '500',
     marginTop: 4,
+  },
+  headerActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    marginRight: 8,
   },
   meta: {
     color: readerColors.muted,

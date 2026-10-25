@@ -1,5 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,14 +14,17 @@ export function meterNumberFromQr(data: string) {
 export function MeterScanner({ visible, onScanned, onClose }: { visible: boolean; onScanned: (meterNumber: string) => void; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
-  const [locked, setLocked] = useState(false);
+  const [ready, setReady] = useState(false);
+  const locked = useRef(false);
+
+  useEffect(() => {
+    if (!visible) setReady(false);
+  }, [visible]);
 
   function handleScan({ data }: { data: string }) {
-    if (locked) return;
-    const meterNumber = meterNumberFromQr(data);
-    if (!meterNumber) return;
-    setLocked(true);
-    onScanned(meterNumber);
+    if (locked.current || !data?.trim()) return;
+    locked.current = true;
+    onScanned(data);
   }
 
   return (
@@ -30,21 +33,26 @@ export function MeterScanner({ visible, onScanned, onClose }: { visible: boolean
       visible={visible}
       onRequestClose={onClose}
       onShow={() => {
-        setLocked(false);
-        if (permission && !permission.granted && permission.canAskAgain) {
+        locked.current = false;
+        setReady(true);
+        if (!permission || (!permission.granted && permission.canAskAgain)) {
           requestPermission();
         }
       }}>
       <View style={[styles.screen, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 16 }]}>
         <Text style={styles.title}>Scan meter QR</Text>
         <Text style={styles.help}>Point the camera at the meter sticker. The code is the meter number.</Text>
-        {permission?.granted ? (
-          <CameraView
-            facing="back"
-            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            onBarcodeScanned={locked ? undefined : handleScan}
-            style={styles.camera}
-          />
+        {permission?.granted && ready ? (
+          <View style={styles.camera}>
+            <CameraView
+              facing="back"
+              mode="picture"
+              barcodeScannerSettings={{ barcodeTypes: ['qr', 'code128', 'code39', 'ean13'] }}
+              onBarcodeScanned={handleScan}
+              style={StyleSheet.absoluteFill}
+            />
+            <View pointerEvents="none" style={styles.frame} />
+          </View>
         ) : (
           <View style={styles.permission}>
             <Text style={styles.help}>
@@ -85,6 +93,15 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     flex: 1,
     overflow: 'hidden',
+  },
+  frame: {
+    alignSelf: 'center',
+    borderColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 3,
+    height: '46%',
+    marginTop: '27%',
+    width: '72%',
   },
   permission: {
     flex: 1,

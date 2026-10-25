@@ -20,6 +20,7 @@ export type IssuedReceipt = {
   currentReading: number;
   consumption: number;
   waterCharges: number;
+  fixedCharge: number;
   otherCharges: number;
   total: number;
   currency: string;
@@ -181,7 +182,8 @@ function receiptFromServer(saved: SubmitReadingResult, local: PriceResult, previ
     currentReading: numberOr(saved.meter.current_reading, currentReading),
     consumption: numberOr(saved.meter.consumption, local.consumption),
     waterCharges: numberOr(bill?.water_charges, local.waterCharges),
-    otherCharges: numberOr(bill?.other_charges, local.otherCharges),
+    fixedCharge: numberOr(bill?.fixed_charges, local.fixedCharge),
+    otherCharges: otherChargesFromBill(bill, local),
     total: numberOr(bill?.total, local.total),
     currency: local.currency,
     dueDate: bill?.due_date,
@@ -198,12 +200,22 @@ function receiptFromQueue(item: QueuedReading): IssuedReceipt {
     currentReading: item.currentReading,
     consumption: item.price.consumption,
     waterCharges: item.price.waterCharges,
+    fixedCharge: item.price.fixedCharge,
     otherCharges: item.price.otherCharges,
     total: item.price.total,
     currency: item.price.currency,
     status: item.status === 'failed' ? 'Needs another sync' : 'Saved on this phone',
     lines: item.price.lines,
   };
+}
+
+function otherChargesFromBill(bill: ServerBill | null | undefined, local: PriceResult) {
+  if (bill?.other_charges == null) return local.otherCharges;
+  const other = Number(bill.other_charges);
+  if (!Number.isFinite(other)) return local.otherCharges;
+  if (bill.fixed_charges != null) return other;
+  const fixed = local.fixedCharge;
+  return other >= fixed ? Math.round((other - fixed) * 100) / 100 : other;
 }
 
 function numberOr(value: ServerBill[keyof ServerBill] | string | number | undefined, fallback: number) {

@@ -1,14 +1,14 @@
 import { Redirect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ApiError } from '@/api/client';
-import { ConnectionStrip } from '@/components/connection-status';
-import { APP_BRAND, APP_CLIENT, APP_TAGLINE } from '@/components/developer-credit';
+import { ConnectionBadge } from '@/components/connection-status';
+import { APP_BRAND, APP_CLIENT, APP_LOGO, APP_TAGLINE, DeveloperCredit } from '@/components/developer-credit';
 import { NoticeDialog } from '@/components/notice-dialog';
-import { ErrorText, Field, materialCard, PrimaryButton, readerColors, waterGradient } from '@/components/reader-ui';
+import { ErrorText, Field, PrimaryButton, readerColors } from '@/components/reader-ui';
 import { useSession } from '@/state/session';
 
 export default function LoginScreen() {
@@ -44,41 +44,43 @@ export default function LoginScreen() {
       <StatusBar style="dark" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}>
         <View style={styles.body}>
-          <View style={styles.brand}>
-            <View style={[styles.mark, waterGradient]}>
-              <Text style={styles.markText}>AB</Text>
-            </View>
+          <View style={styles.panel}>
+            <Image accessibilityLabel="AquaBill" source={APP_LOGO} style={styles.logo} resizeMode="contain" />
             <Text style={styles.kicker}>{APP_BRAND}</Text>
             <Text style={styles.title}>Meter reading</Text>
-            <Text style={styles.tagline}>{APP_TAGLINE}</Text>
-            <Text style={styles.client}>Client: {APP_CLIENT}</Text>
-            <Text style={styles.subtitle}>Sign in with your reader account.</Text>
+            <Text style={styles.client}>{APP_CLIENT}</Text>
             {notice ? <Text style={styles.notice}>{notice}</Text> : null}
             <View style={styles.status}>
-              <ConnectionStrip />
+              <ConnectionBadge />
+            </View>
+
+            <View style={styles.form}>
+              <Field
+                label="Email"
+                autoCapitalize="none"
+                autoComplete="email"
+                keyboardType="email-address"
+                value={email}
+                onChangeText={setEmail}
+              />
+              <Field
+                label="Password"
+                secureTextEntry
+                autoComplete="password"
+                value={password}
+                onChangeText={setPassword}
+              />
+              <Pressable accessibilityRole="button" onPress={() => setForgotOpen(true)} style={styles.forgotButton}>
+                <Text style={styles.forgot}>Forgot password?</Text>
+              </Pressable>
+              <ErrorText message={error} />
+              <PrimaryButton label={submitting ? 'Signing in…' : 'Sign in'} disabled={submitting} onPress={onSubmit} />
             </View>
           </View>
-          <View style={[materialCard, styles.card]}>
-            <Field
-              label="Email"
-              autoCapitalize="none"
-              autoComplete="email"
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
-            />
-            <Field
-              label="Password"
-              secureTextEntry
-              autoComplete="password"
-              value={password}
-              onChangeText={setPassword}
-            />
-            <Pressable accessibilityRole="button" onPress={() => setForgotOpen(true)} style={styles.forgotButton}>
-              <Text style={styles.forgot}>Forgot password?</Text>
-            </Pressable>
-            <ErrorText message={error} />
-            <PrimaryButton label={submitting ? 'Signing in…' : 'Sign in'} disabled={submitting} onPress={onSubmit} />
+
+          <View style={styles.footer}>
+            <Text style={styles.tagline}>{APP_TAGLINE}</Text>
+            <DeveloperCredit />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -99,78 +101,79 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
+    justifyContent: 'space-between',
+    paddingHorizontal: 28,
+    paddingTop: 24,
   },
-  brand: {
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  mark: {
+  panel: {
     alignItems: 'center',
-    borderRadius: 16,
-    height: 56,
+    alignSelf: 'center',
+    flex: 1,
     justifyContent: 'center',
-    marginBottom: 14,
-    width: 56,
+    maxWidth: 360,
+    width: '100%',
   },
-  markText: {
-    color: readerColors.onPrimary,
-    fontSize: 20,
-    fontWeight: '500',
-  },
-  card: {
-    padding: 16,
-    paddingTop: 18,
+  logo: {
+    height: 96,
+    marginBottom: 10,
+    width: 96,
   },
   kicker: {
     color: readerColors.primary,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   title: {
     color: readerColors.text,
-    fontSize: 32,
+    fontSize: 24,
     fontWeight: '400',
-    marginTop: 4,
-  },
-  tagline: {
-    color: readerColors.primary,
-    fontSize: 15,
-    lineHeight: 21,
-    marginTop: 8,
+    marginTop: 2,
+    textAlign: 'center',
   },
   client: {
-    color: readerColors.text,
-    fontSize: 15,
-    fontWeight: '500',
-    marginTop: 8,
-  },
-  subtitle: {
     color: readerColors.muted,
-    fontSize: 16,
-    marginBottom: 12,
-    marginTop: 8,
+    fontSize: 13,
+    marginTop: 4,
+    textAlign: 'center',
   },
   notice: {
     color: readerColors.text,
-    fontSize: 15,
-    lineHeight: 21,
-    marginBottom: 12,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  status: {
+    marginBottom: 4,
+    marginTop: 10,
+  },
+  form: {
+    alignSelf: 'stretch',
+    marginTop: 4,
   },
   forgotButton: {
-    alignSelf: 'flex-end',
-    marginBottom: 8,
-    marginTop: 4,
-    minHeight: 44,
+    alignSelf: 'center',
     justifyContent: 'center',
+    marginBottom: 8,
+    marginTop: -8,
+    minHeight: 36,
   },
   forgot: {
     color: readerColors.primary,
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '500',
   },
-  status: {
-    alignSelf: 'stretch',
+  footer: {
+    alignItems: 'center',
+    paddingBottom: 4,
+  },
+  tagline: {
+    color: readerColors.muted,
+    fontSize: 11,
+    lineHeight: 15,
+    marginBottom: -4,
+    paddingHorizontal: 12,
+    textAlign: 'center',
   },
 });

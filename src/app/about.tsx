@@ -6,13 +6,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   APP_BRAND,
   APP_CLIENT,
+  APP_LOGO,
   APP_TAGLINE,
   DEVELOPER_CREDIT,
   DEVELOPER_EMAIL,
   DEVELOPER_PHONE,
   DEVELOPER_PHONE_LINK,
   DEVELOPER_WEBSITE,
-  OLEXTO_LOGO,
 } from '@/components/developer-credit';
 import { materialCard, readerColors } from '@/components/reader-ui';
 import { APP_VERSION, versionLabel } from '@/lib/changelog';
@@ -27,7 +27,7 @@ export default function AboutScreen() {
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <View style={[materialCard, styles.card]}>
-        <Image source={OLEXTO_LOGO} accessibilityLabel="olexto" style={styles.logo} resizeMode="contain" />
+        <Image source={APP_LOGO} accessibilityLabel="AquaBill" style={styles.logo} resizeMode="contain" />
         <Text style={styles.brand}>{APP_BRAND}</Text>
         <Text style={styles.tagline}>{APP_TAGLINE}</Text>
         <Text style={styles.version}>{versionLabel(APP_VERSION)}</Text>
@@ -70,9 +70,9 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   logo: {
-    height: 72,
+    height: 96,
     marginBottom: 12,
-    width: 180,
+    width: 96,
   },
   brand: {
     color: readerColors.text,

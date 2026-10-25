@@ -8,6 +8,7 @@ export const receiptCopy = {
   newReading: { en: 'New reading', ta: 'புதிய வாசிப்பு' },
   usedUnits: { en: 'Used units', ta: 'பயன்படுத்திய அலகுகள்' },
   waterCharges: { en: 'Water charges', ta: 'நீர் கட்டணம்' },
+  fixedCharge: { en: 'Fixed charge', ta: 'நிலையான கட்டணம்' },
   otherCharges: { en: 'Other charges', ta: 'பிற கட்டணங்கள்' },
   total: { en: 'Total', ta: 'மொத்தம்' },
   due: { en: 'Due', ta: 'செலுத்த வேண்டிய தேதி' },
