@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { APP_LOGO } from '@/components/developer-credit';
+import { DeveloperCredit } from '@/components/developer-credit';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { readerColors } from '@/components/reader-ui';
 import { APP_VERSION, versionLabel } from '@/lib/changelog';
 import { formatActivityStamp } from '@/lib/format';
@@ -20,6 +21,7 @@ export function SideMenu({
   onUploadReadings,
   onSignOut,
   readerName,
+  readerPhotoUrl,
   routeUpdatedAt,
   readingsUploadedAt,
 }: {
@@ -32,6 +34,7 @@ export function SideMenu({
   onUploadReadings: () => void;
   onSignOut: () => void;
   readerName?: string | null;
+  readerPhotoUrl?: string | null;
   routeUpdatedAt?: string | null;
   readingsUploadedAt?: string | null;
 }) {
@@ -89,7 +92,7 @@ export function SideMenu({
             { paddingBottom: Math.max(insets.bottom, 8), transform: [{ translateX: slide }] },
           ]}>
           <View style={[styles.header, { paddingTop: insets.top + 18 }]}>
-            <Image accessibilityLabel="AquaBill" source={APP_LOGO} style={styles.logo} resizeMode="contain" />
+            <ProfileAvatar uri={readerPhotoUrl} name={name} size={44} accessibilityLabel="Reader profile photo" />
             <View style={styles.headerCopy}>
               <Text numberOfLines={1} style={styles.reader}>
                 {name}
@@ -106,9 +109,9 @@ export function SideMenu({
             <View style={styles.group}>
               <MenuItem
                 mark="↓"
-                label="Update route"
-                detail="Download today’s customers"
-                stamp={stampLine('Updated', routeUpdatedAt)}
+                label="Download route"
+                detail="Today’s customers for this phone"
+                stamp={stampLine('Downloaded', routeUpdatedAt)}
                 disabled={busy}
                 onPress={() => {
                   onClose();
@@ -141,6 +144,7 @@ export function SideMenu({
           <Pressable accessibilityRole="button" onPress={onSignOut} style={styles.signOut}>
             <Text style={styles.signOutText}>Log out</Text>
           </Pressable>
+          <DeveloperCredit />
         </Animated.View>
       </View>
     </Modal>
@@ -232,10 +236,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingBottom: 16,
     paddingHorizontal: 16,
-  },
-  logo: {
-    height: 40,
-    width: 40,
   },
   headerCopy: {
     flex: 1,

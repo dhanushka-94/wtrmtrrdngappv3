@@ -1,13 +1,47 @@
 import { apiRequest } from '@/api/client';
-import type { BulkSyncResult, CreateBillResult, CustomerDetail, SubmitReadingBody, SubmitReadingResult, TodayRoute } from '@/api/types';
+import type {
+  BulkSyncResult,
+  CreateBillResult,
+  CustomerDetail,
+  MeterLocation,
+  QrScanResult,
+  SubmitReadingBody,
+  SubmitReadingResult,
+  TodayRoute,
+} from '@/api/types';
 import type { TariffTable } from '@/lib/tariff';
 
-export function getTodayRoute(token: string, onDownloadProgress?: (ratio: number) => void) {
-  return apiRequest<TodayRoute>('/meter-reading/route/today', { token, onDownloadProgress });
+export function getTodayRoute(
+  token: string,
+  onDownloadProgress?: (ratio: number) => void,
+  options?: { unrestricted?: boolean },
+) {
+  const path = options?.unrestricted ? '/meter-reading/route/today?unrestricted=1' : '/meter-reading/route/today';
+  return apiRequest<TodayRoute>(path, { token, onDownloadProgress });
 }
 
 export function getCustomer(token: string, customerId: number) {
   return apiRequest<CustomerDetail>(`/meter-reading/customers/${customerId}`, { token });
+}
+
+export function getMeterLocation(token: string, meterId: number) {
+  return apiRequest<MeterLocation>(`/meter-reading/meters/${meterId}/location`, { token });
+}
+
+export function updateMeterLocation(
+  token: string,
+  meterId: number,
+  body: {
+    latitude: number | null;
+    longitude: number | null;
+    location_notes?: string;
+  },
+) {
+  return apiRequest<MeterLocation>(`/meter-reading/meters/${meterId}/location`, {
+    method: 'PUT',
+    token,
+    body,
+  });
 }
 
 export function getRates(token: string) {
@@ -27,6 +61,14 @@ export function createBill(token: string, readingId: number) {
     method: 'POST',
     token,
     body: { reading_id: readingId },
+  });
+}
+
+export function scanMeterQr(token: string, qrData: string) {
+  return apiRequest<QrScanResult>('/meter-reading/qr-code/scan', {
+    method: 'POST',
+    token,
+    body: { qr_data: qrData },
   });
 }
 

@@ -2,7 +2,7 @@
   "expo": {
     "name": "AquaBill",
     "slug": "water-reading-appv3",
-    "version": "2.0.8",
+    "version": "2.0.26",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "waterreadingappv3",
@@ -18,13 +18,16 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "versionCode": 27,
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "package": "com.anonymous.waterreadingappv3"
     },
     "web": {
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -34,7 +37,8 @@
         {
           "backgroundColor": "#0F6F8C",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 280
+          "imageWidth": 200,
+          "resizeMode": "contain"
         }
       ],
       "expo-secure-store",
@@ -44,6 +48,12 @@
           "cameraPermission": "Allow AquaBill to scan meter QR codes.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow AquaBill to save the water meter GPS pin."
         }
       ]
     ],

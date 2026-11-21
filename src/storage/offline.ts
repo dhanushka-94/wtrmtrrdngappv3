@@ -23,10 +23,23 @@ export type QueuedReading = {
   meterNumber: string;
   customerType: string;
   previousReading: number;
+  /** Wallet balance on the phone when the reading was issued (before this bill). */
+  walletBalance?: number;
+  walletApplied?: number;
+  amountDue?: number;
   price: PriceResult;
   status: 'pending' | 'synced' | 'failed';
   serverBillNumber?: string;
+  paymentReceiptNumber?: string;
   error?: string;
+};
+
+export type CustomerOutstanding = {
+  totalOutstanding: number;
+  amountDue: number;
+  overdueAmount: number;
+  unpaidBills: number;
+  updatedAt: string;
 };
 
 export type SavedBill = {
@@ -41,9 +54,14 @@ export type SavedBill = {
   fixedCharge?: number;
   otherCharges: number;
   total: number;
+  walletApplied?: number;
+  amountDue?: number;
+  paymentReceiptNumber?: string;
+  outstanding?: number;
   dueDate?: string;
   lines: PriceLine[];
   readerName?: string;
+  readerPhone?: string | null;
   offline: boolean;
   customerName: string;
   connectionNumber: string;
@@ -62,6 +80,7 @@ type OfflineStore = {
   tariffs: TariffTable | null;
   route: TodayRoute | null;
   details: Record<string, CustomerDetail>;
+  outstanding: Record<string, CustomerOutstanding>;
   queue: QueuedReading[];
   bills: SavedBill[];
   activity: PhoneActivity;
@@ -76,6 +95,7 @@ const emptyStore = (): OfflineStore => ({
   tariffs: null,
   route: null,
   details: {},
+  outstanding: {},
   queue: [],
   bills: [],
   activity: emptyActivity(),
@@ -92,6 +112,7 @@ export async function loadOfflineStore() {
       tariffs: parsed.tariffs ?? null,
       route: parsed.route ?? null,
       details: parsed.details ?? {},
+      outstanding: parsed.outstanding ?? {},
       queue: parsed.queue ?? [],
       bills: parsed.bills ?? [],
       activity: {
@@ -148,9 +169,24 @@ export async function saveCustomerDetail(detail: CustomerDetail) {
     const listed = store.route?.customers.find((customer) => customer.id === detail.customer.id);
     if (listed) {
       listed.customer_type = detail.customer.customer_type;
+      listed.profile_photo_url = detail.customer.profile_photo_url ?? null;
+      listed.wallet_balance = detail.customer.wallet_balance ?? null;
       if (detail.meter) listed.meter = detail.meter;
     }
   });
+}
+
+export async function saveCustomerOutstanding(customerId: number, outstanding: Omit<CustomerOutstanding, 'updatedAt'>) {
+  const updatedAt = new Date().toISOString();
+  await updateOfflineStore((store) => {
+    store.outstanding[String(customerId)] = { ...outstanding, updatedAt };
+  });
+  return { ...outstanding, updatedAt };
+}
+
+export async function cachedOutstanding(customerId: number): Promise<CustomerOutstanding | null> {
+  const store = await loadOfflineStore();
+  return store.outstanding[String(customerId)] ?? null;
 }
 
 export async function cachedCustomer(customerId: number): Promise<CustomerDetail | null> {
@@ -166,8 +202,10 @@ export async function cachedCustomer(customerId: number): Promise<CustomerDetail
       name: listed.name,
       address: listed.address,
       phone: listed.phone,
+      profile_photo_url: listed.profile_photo_url ?? null,
       status: listed.status,
       customer_type: listed.customer_type ?? '',
+      wallet_balance: listed.wallet_balance ?? null,
     },
     meter: listed.meter,
     recent_readings: [],
@@ -182,16 +220,56 @@ export async function enqueueReading(reading: QueuedReading) {
     if (duplicate) return;
     store.queue = [reading, ...store.queue].slice(0, QUEUE_LIMIT);
     applyReadingToCache(store, reading);
+    if (reading.walletApplied && reading.walletApplied > 0) {
+      const before = Number(reading.walletBalance ?? 0);
+      const remaining = Number.isFinite(before) ? Math.max(0, Math.round((before - reading.walletApplied) * 100) / 100) : 0;
+      setWalletOnStore(store, reading.customerId, remaining);
+    }
   });
 }
 
-export async function markReadingSynced(localId: string, serverBillNumber?: string) {
+export async function markReadingSynced(
+  localId: string,
+  options?: {
+    serverBillNumber?: string;
+    paymentReceiptNumber?: string;
+    walletApplied?: number;
+    amountDue?: number;
+    remainingWallet?: number;
+  },
+) {
   await updateOfflineStore((store) => {
     const item = store.queue.find((reading) => reading.localId === localId);
     if (!item) return;
     item.status = 'synced';
-    item.serverBillNumber = serverBillNumber;
+    if (options?.serverBillNumber) item.serverBillNumber = options.serverBillNumber;
+    if (options?.paymentReceiptNumber) item.paymentReceiptNumber = options.paymentReceiptNumber;
+    if (options?.walletApplied != null) item.walletApplied = options.walletApplied;
+    if (options?.amountDue != null) item.amountDue = options.amountDue;
     item.error = undefined;
+    if (options?.remainingWallet != null) {
+      setWalletOnStore(store, item.customerId, options.remainingWallet);
+    }
+    const bill = store.bills.find(
+      (saved) =>
+        saved.customerId === item.customerId &&
+        saved.readingDate === item.readingDate &&
+        saved.currentReading === item.currentReading,
+    );
+    if (bill) {
+      if (options?.serverBillNumber) bill.billNumber = options.serverBillNumber;
+      if (options?.paymentReceiptNumber) bill.paymentReceiptNumber = options.paymentReceiptNumber;
+      if (options?.walletApplied != null) bill.walletApplied = options.walletApplied;
+      if (options?.amountDue != null) bill.amountDue = options.amountDue;
+      bill.offline = false;
+    }
+  });
+}
+
+/** Keep the route/detail wallet balance in sync after issue or upload. */
+export async function setCustomerWalletBalance(customerId: number, walletBalance: number) {
+  await updateOfflineStore((store) => {
+    setWalletOnStore(store, customerId, walletBalance);
   });
 }
 
@@ -224,6 +302,14 @@ export function pendingReadings(store: OfflineStore) {
 function applyReadingToCache(store: OfflineStore, reading: QueuedReading) {
   raiseMeterReading(store.route?.customers.find((customer) => customer.id === reading.customerId)?.meter, reading.currentReading);
   raiseMeterReading(store.details[String(reading.customerId)]?.meter, reading.currentReading);
+}
+
+function setWalletOnStore(store: OfflineStore, customerId: number, walletBalance: number) {
+  const amount = Number.isFinite(walletBalance) ? Math.max(0, Math.round(walletBalance * 100) / 100) : 0;
+  const listed = store.route?.customers.find((customer) => customer.id === customerId);
+  if (listed) listed.wallet_balance = amount;
+  const detail = store.details[String(customerId)];
+  if (detail) detail.customer.wallet_balance = amount;
 }
 
 function reapplyUnsyncedReadings(store: OfflineStore) {

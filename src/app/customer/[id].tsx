@@ -1,22 +1,42 @@
 import { Redirect, router, useLocalSearchParams, useNavigation } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, isOfflineError } from '@/api/client';
-import { getCustomer } from '@/api/readings';
-import type { CustomerDetail, MeterCondition, ReadingAccuracy } from '@/api/types';
+import { getCustomerPaymentBills } from '@/api/payments';
+import { getCustomer, getMeterLocation, updateMeterLocation } from '@/api/readings';
+import type { CustomerDetail, CustomerPaymentBills, MeterCondition, MeterLocation, ReadingAccuracy } from '@/api/types';
 import { HeaderAction } from '@/components/app-header';
 import { ConnectionBadge, ConnectionStrip } from '@/components/connection-status';
 import { DeveloperCredit } from '@/components/developer-credit';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { ErrorText, Field, materialCard, PrimaryButton, readerColors } from '@/components/reader-ui';
 import { ReceiptSlip } from '@/components/receipt-slip';
 import { issueReading, refreshTariffs, type IssuedReceipt } from '@/lib/billing';
-import { formatColomboDateTime, formatDisplayDate, formatReading, numericReading, readingBlockReason, todayInColombo } from '@/lib/format';
+import {
+  formatCoordPair,
+  getPhoneCoords,
+  getPhoneCoordsOptional,
+  googleMapsNavigateUrl,
+  type PhoneCoords,
+} from '@/lib/device-location';
+import { formatColomboDateTime, formatDisplayDate, formatLkr, formatReading, numericReading, readingBlockReason, todayInColombo } from '@/lib/format';
 import { printReceipt58, type ReceiptSlipData } from '@/lib/receipt-slip';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import { useSession } from '@/state/session';
-import { cachedCustomer, issuedBillsFor, loadOfflineStore, saveCustomerDetail, saveIssuedBill, type SavedBill } from '@/storage/offline';
+import {
+  cachedCustomer,
+  cachedOutstanding,
+  issuedBillsFor,
+  loadOfflineStore,
+  saveCustomerDetail,
+  saveCustomerOutstanding,
+  saveIssuedBill,
+  type CustomerOutstanding,
+  type SavedBill,
+} from '@/storage/offline';
 
 const CONDITIONS: { value: MeterCondition; label: string }[] = [
   { value: 'good', label: 'Good' },
@@ -55,6 +75,10 @@ export default function CustomerScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [tariffs, setTariffs] = useState<TariffTable | null>(null);
   const [usingSavedCopy, setUsingSavedCopy] = useState(false);
+  const [outstanding, setOutstanding] = useState<CustomerOutstanding | null>(null);
+  const [meterLocation, setMeterLocation] = useState<MeterLocation | null>(null);
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -80,6 +104,38 @@ export default function CustomerScreen() {
       setDetail(next);
       setUsingSavedCopy(false);
       navigation.setOptions({ title: next.customer.name });
+      try {
+        const payments = await getCustomerPaymentBills(token, customerId);
+        const nextOutstanding = outstandingFromPayments(payments);
+        setOutstanding(await saveCustomerOutstanding(customerId, nextOutstanding));
+        if (payments.customer?.wallet_balance != null) {
+          const withWallet = {
+            ...next,
+            customer: { ...next.customer, wallet_balance: payments.customer.wallet_balance },
+          };
+          setDetail(withWallet);
+          await saveCustomerDetail(withWallet);
+        }
+      } catch (paymentsError) {
+        if (!(paymentsError instanceof ApiError && paymentsError.status === 401)) {
+          const savedOutstanding = await cachedOutstanding(customerId);
+          if (savedOutstanding) setOutstanding(savedOutstanding);
+        } else {
+          throw paymentsError;
+        }
+      }
+      if (next.meter?.id) {
+        try {
+          const pin = await getMeterLocation(token, next.meter.id);
+          setMeterLocation(pin);
+          setLocationError(null);
+        } catch (locationCaught) {
+          if (locationCaught instanceof ApiError && locationCaught.status === 401) throw locationCaught;
+          setMeterLocation(null);
+        }
+      } else {
+        setMeterLocation(null);
+      }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         await signOut();
@@ -91,6 +147,8 @@ export default function CustomerScreen() {
           setDetail(saved);
           setUsingSavedCopy(true);
           navigation.setOptions({ title: saved.customer.name });
+          setOutstanding(await cachedOutstanding(customerId));
+          setMeterLocation(null);
         } else {
           setError('This customer is not saved on the phone yet. Open the route once while online.');
         }
@@ -131,8 +189,10 @@ export default function CustomerScreen() {
       currentReading: Number(reading),
       readingDate: todayInColombo(),
       readerName: user?.name,
+      readerPhone: user?.phone,
+      outstanding: receiptOutstanding(outstanding?.totalOutstanding, detail.customer.wallet_balance),
     });
-  }, [detail, minimum, preview, reading, user?.name]);
+  }, [detail, minimum, outstanding?.totalOutstanding, preview, reading, user?.name, user?.phone]);
 
   const issuedSlip = useMemo(() => {
     if (!detail?.meter || !receipt) return null;
@@ -142,12 +202,104 @@ export default function CustomerScreen() {
       currentReading: receipt.currentReading,
       readingDate: todayInColombo(),
       billNumber: receipt.billNumber,
+      paymentReceiptNumber: receipt.paymentReceiptNumber,
       dueDate: receipt.dueDate,
       issuedAt: issuedAt ?? undefined,
       readerName: user?.name,
+      readerPhone: user?.phone,
       offlineNote: receipt.source === 'phone' ? 'Saved on this phone. Sent when online.' : undefined,
+      outstanding: receiptOutstanding(outstanding?.totalOutstanding, detail.customer.wallet_balance),
     });
-  }, [detail, issuedAt, receipt, user?.name]);
+  }, [detail, issuedAt, outstanding?.totalOutstanding, receipt, user?.name, user?.phone]);
+
+  function applyMeterPin(pin: MeterLocation) {
+    setMeterLocation(pin);
+    setDetail((current) => {
+      if (!current?.meter) return current;
+      const coords = savedCoords(pin);
+      return {
+        ...current,
+        meter: {
+          ...current.meter,
+          gps_latitude: coords ? String(coords.latitude) : null,
+          gps_longitude: coords ? String(coords.longitude) : null,
+        },
+      };
+    });
+  }
+
+  async function refreshMeterPin(meterId: number) {
+    const pin = await getMeterLocation(token!, meterId);
+    applyMeterPin(pin);
+    return pin;
+  }
+
+  async function onSaveMeterPin() {
+    if (!token || !detail?.meter) return;
+    setLocationBusy(true);
+    setLocationError(null);
+    try {
+      const coords = await getPhoneCoords();
+      await updateMeterLocation(token, detail.meter.id, {
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      });
+      await refreshMeterPin(detail.meter.id);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        await signOut();
+        return;
+      }
+      setLocationError(
+        caught instanceof ApiError
+          ? caught.message
+          : caught instanceof Error
+            ? caught.message
+            : 'Could not save the meter pin.',
+      );
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
+  async function onClearMeterPin() {
+    if (!token || !detail?.meter) return;
+    setLocationBusy(true);
+    setLocationError(null);
+    try {
+      await updateMeterLocation(token, detail.meter.id, {
+        latitude: null,
+        longitude: null,
+      });
+      await refreshMeterPin(detail.meter.id);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        await signOut();
+        return;
+      }
+      setLocationError(caught instanceof ApiError ? caught.message : 'Could not clear the meter pin.');
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
+  async function onNavigateToMeter() {
+    const pin = navigateCoords(meterLocation, detail?.meter ?? null);
+    if (!pin) {
+      setLocationError('This meter has no GPS pin to navigate to.');
+      return;
+    }
+    setLocationError(null);
+    const url =
+      meterLocation?.maps_url && String(meterLocation.maps_url).trim()
+        ? String(meterLocation.maps_url)
+        : googleMapsNavigateUrl(pin);
+    try {
+      await Linking.openURL(url);
+    } catch {
+      setLocationError('Could not open Google Maps on this phone.');
+    }
+  }
 
   async function onSubmit() {
     if (!token || !detail?.meter || !tariffs) return;
@@ -158,6 +310,7 @@ export default function CustomerScreen() {
     setSubmitting(true);
     setFormError(null);
     try {
+      const gps = await getPhoneCoordsOptional();
       const issued = await issueReading(
         {
           token,
@@ -171,7 +324,14 @@ export default function CustomerScreen() {
           currentReading: Number(reading),
           meterCondition: condition,
           readingAccuracy: accuracy,
+          walletBalance: detail.customer.wallet_balance,
           ...(notes.trim() ? { notes: notes.trim() } : {}),
+          ...(gps
+            ? {
+                gpsLatitude: gps.latitude,
+                gpsLongitude: gps.longitude,
+              }
+            : {}),
         },
         tariffs,
       );
@@ -188,9 +348,17 @@ export default function CustomerScreen() {
         fixedCharge: issued.fixedCharge,
         otherCharges: issued.otherCharges,
         total: issued.total,
+        walletApplied: issued.walletApplied,
+        amountDue: issued.amountDue,
+        paymentReceiptNumber: issued.paymentReceiptNumber,
+        outstanding: receiptOutstanding(
+          outstanding?.totalOutstanding,
+          issued.remainingWallet ?? detail.customer.wallet_balance,
+        ),
         dueDate: issued.dueDate,
         lines: issued.lines,
         readerName: user?.name,
+        readerPhone: user?.phone,
         offline: issued.source === 'phone',
         customerName: detail.customer.name,
         connectionNumber: detail.customer.connection_number,
@@ -209,10 +377,16 @@ export default function CustomerScreen() {
       setReading('');
       if (issued.source === 'server') {
         await load();
-      } else if (detail.meter) {
+      } else {
         setDetail({
           ...detail,
-          meter: { ...detail.meter, current_reading: issued.currentReading.toFixed(2) },
+          customer: {
+            ...detail.customer,
+            ...(issued.remainingWallet != null ? { wallet_balance: issued.remainingWallet } : {}),
+          },
+          meter: detail.meter
+            ? { ...detail.meter, current_reading: issued.currentReading.toFixed(2) }
+            : detail.meter,
         });
       }
     } catch (caught) {
@@ -256,18 +430,59 @@ export default function CustomerScreen() {
     return <Text style={styles.empty}>{error ?? 'Customer not found.'}</Text>;
   }
 
+  const pinCoords = detail.meter ? navigateCoords(meterLocation, detail.meter) : null;
+  const meterPinned = pinCoords != null;
+  const walletBalance = parseWalletBalance(detail.customer.wallet_balance) ?? 0;
+  const billsOutstanding = outstanding?.totalOutstanding ?? 0;
+  const netOutstanding = Math.round((billsOutstanding - walletBalance) * 100) / 100;
+  const showOutstanding = outstanding != null || walletBalance > 0;
+  const isCredit = netOutstanding < 0;
+
   return (
     <>
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <ConnectionStrip />
       <View style={[materialCard, styles.identity]}>
-        <Text style={styles.name}>{detail.customer.name}</Text>
-        <Text style={styles.account}>{detail.customer.connection_number}</Text>
+        <View style={styles.identityTop}>
+          <ProfileAvatar
+            uri={detail.customer.profile_photo_url}
+            name={detail.customer.name}
+            size={64}
+            accessibilityLabel={`${detail.customer.name} photo`}
+          />
+          <View style={styles.identityCopy}>
+            <Text style={styles.name}>{detail.customer.name}</Text>
+            <Text style={styles.account}>{detail.customer.connection_number}</Text>
+          </View>
+        </View>
         <Text style={styles.address}>{detail.customer.address}</Text>
         {detail.customer.phone ? <Text style={styles.meta}>{detail.customer.phone}</Text> : null}
         {detail.customer.customer_type ? (
           <View style={styles.typePill}>
             <Text style={styles.typeText}>{detail.customer.customer_type}</Text>
+          </View>
+        ) : null}
+        {showOutstanding ? (
+          <View style={[styles.outstandingBox, isCredit ? styles.creditBox : null]}>
+            <Text style={[styles.outstandingLabel, isCredit ? styles.creditLabel : null]}>Current outstanding</Text>
+            <Text style={[styles.outstandingValue, isCredit ? styles.creditValue : null]}>
+              {formatLkr(netOutstanding)}
+            </Text>
+            {outstanding && outstanding.overdueAmount > 0 ? (
+              <Text style={styles.overdue}>Overdue {formatLkr(outstanding.overdueAmount)}</Text>
+            ) : null}
+            {outstanding && outstanding.unpaidBills > 0 ? (
+              <Text style={styles.meta}>
+                {outstanding.unpaidBills} unpaid bill{outstanding.unpaidBills === 1 ? '' : 's'}
+                {outstanding.amountDue !== outstanding.totalOutstanding
+                  ? ` · cash due ${formatLkr(outstanding.amountDue)}`
+                  : ''}
+              </Text>
+            ) : isCredit ? (
+              <Text style={styles.meta}>Wallet credit</Text>
+            ) : outstanding ? (
+              <Text style={styles.meta}>No unpaid bills</Text>
+            ) : null}
           </View>
         ) : null}
         {usingSavedCopy ? <Text style={styles.offline}>Showing the copy saved on this phone.</Text> : null}
@@ -290,10 +505,15 @@ export default function CustomerScreen() {
           <Text style={styles.section}>New reading · {todayInColombo()}</Text>
           <Field
             label="Meter reading"
-            keyboardType="number-pad"
+            // phone-pad → tel on web (mobile number pad); number-pad on native
+            keyboardType={Platform.OS === 'web' ? 'phone-pad' : 'number-pad'}
             inputMode="numeric"
             autoCapitalize="none"
             autoCorrect={false}
+            autoComplete="off"
+            textContentType="none"
+            importantForAutofill="no"
+            maxLength={5}
             value={reading}
             onChangeText={(value) => setReading(numericReading(value))}
           />
@@ -345,6 +565,65 @@ export default function CustomerScreen() {
           </Text>
         </View>
       ))}
+
+      {detail.meter ? (
+        <View style={[materialCard, styles.card]}>
+          <Text style={styles.cardLabel}>Meter location</Text>
+          <View
+            accessibilityRole="text"
+            accessibilityLabel={meterPinned ? 'GPS pin available' : 'No GPS pin'}
+            style={[styles.pinBadge, meterPinned ? styles.pinBadgeYes : styles.pinBadgeNo]}>
+            <View style={[styles.pinDot, meterPinned ? styles.pinDotYes : styles.pinDotNo]} />
+            <Text style={[styles.pinBadgeText, meterPinned ? styles.pinBadgeTextYes : styles.pinBadgeTextNo]}>
+              {meterPinned ? 'GPS pin available' : 'No GPS pin'}
+            </Text>
+          </View>
+          {meterPinned && pinCoords ? (
+            <View style={styles.pinData}>
+              <Text style={styles.pinDataLabel}>Latitude</Text>
+              <Text style={styles.pinDataValue}>{pinCoords.latitude.toFixed(6)}</Text>
+              <Text style={styles.pinDataLabel}>Longitude</Text>
+              <Text style={styles.pinDataValue}>{pinCoords.longitude.toFixed(6)}</Text>
+              <Text style={styles.meta}>{formatCoordPair(pinCoords)}</Text>
+              {meterLocation?.location_notes ? (
+                <Text style={styles.meta}>Note: {String(meterLocation.location_notes)}</Text>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={styles.noPinCopy}>This meter has no GPS pin yet.</Text>
+          )}
+          <ErrorText message={locationError} />
+          {meterPinned ? (
+            <>
+              <PrimaryButton label="Navigate" onPress={onNavigateToMeter} />
+              <View style={styles.locationActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={locationBusy || usingSavedCopy}
+                  onPress={onSaveMeterPin}
+                  style={[styles.secondaryAction, (locationBusy || usingSavedCopy) && styles.actionDisabled]}>
+                  <Text style={styles.secondaryActionText}>{locationBusy ? 'Updating…' : 'Update pin'}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={locationBusy || usingSavedCopy}
+                  onPress={onClearMeterPin}
+                  style={[styles.secondaryAction, (locationBusy || usingSavedCopy) && styles.actionDisabled]}>
+                  <Text style={styles.clearPinText}>Remove pin</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <PrimaryButton
+              label={locationBusy ? 'Saving…' : 'Save pin here'}
+              disabled={locationBusy || usingSavedCopy}
+              onPress={onSaveMeterPin}
+            />
+          )}
+          {usingSavedCopy ? <Text style={styles.offline}>Go online to change the pin.</Text> : null}
+        </View>
+      ) : null}
+
       <DeveloperCredit />
     </ScrollView>
     <Modal animationType="fade" transparent visible={slipOpen && activeSlip != null} onRequestClose={() => setSlipOpen(false)}>
@@ -375,6 +654,7 @@ function slipForCustomer(
     otherCharges: number;
     total: number;
     lines: PriceResult['lines'];
+    amountDue?: number;
   },
   extra: {
     preview: boolean;
@@ -382,15 +662,21 @@ function slipForCustomer(
     currentReading: number;
     readingDate: string;
     billNumber?: string;
+    paymentReceiptNumber?: string;
     dueDate?: string;
     issuedAt?: string;
     readerName?: string;
+    readerPhone?: string | null;
     offlineNote?: string;
+    outstanding?: number;
   },
 ): ReceiptSlipData {
+  const periodCharges = moneyOrZero(price.total);
+  const amountDue = slipAmountDue(periodCharges, extra.outstanding, price.amountDue, extra.preview);
   return {
     preview: extra.preview,
     billNumber: extra.billNumber,
+    paymentReceiptNumber: extra.paymentReceiptNumber,
     readingDate: extra.readingDate,
     issuedAt: extra.issuedAt,
     customerName: detail.customer.name,
@@ -405,18 +691,25 @@ function slipForCustomer(
     waterCharges: price.waterCharges,
     fixedCharge: price.fixedCharge,
     otherCharges: price.otherCharges,
-    total: price.total,
+    periodCharges,
+    total: amountDue,
+    amountDue,
+    outstanding: extra.outstanding,
     dueDate: extra.dueDate,
     lines: price.lines,
     readerName: extra.readerName,
+    readerPhone: extra.readerPhone,
     offlineNote: extra.offlineNote,
   };
 }
 
 function slipForSaved(bill: SavedBill): ReceiptSlipData {
+  const periodCharges = moneyOrZero(bill.total);
+  const amountDue = slipAmountDue(periodCharges, bill.outstanding, bill.amountDue, false);
   return {
     preview: false,
     billNumber: bill.billNumber,
+    paymentReceiptNumber: bill.paymentReceiptNumber,
     readingDate: bill.readingDate,
     issuedAt: bill.issuedAt,
     customerName: bill.customerName,
@@ -431,12 +724,105 @@ function slipForSaved(bill: SavedBill): ReceiptSlipData {
     waterCharges: bill.waterCharges,
     fixedCharge: bill.fixedCharge ?? 0,
     otherCharges: bill.otherCharges,
-    total: bill.total,
+    periodCharges,
+    total: amountDue,
+    amountDue,
+    outstanding: bill.outstanding,
     dueDate: bill.dueDate,
     lines: bill.lines,
     readerName: bill.readerName,
+    readerPhone: bill.readerPhone,
     offlineNote: bill.offline ? 'Saved on this phone. Sent when online.' : undefined,
   };
+}
+
+/**
+ * Amount due may be minus when wallet credit remains after this bill.
+ * Preview uses month bill + outstanding (signed). Issued uses server cash due, or minus outstanding if credit left.
+ */
+function slipAmountDue(
+  periodCharges: number,
+  outstanding: number | undefined,
+  issuedAmountDue: number | null | undefined,
+  preview: boolean,
+) {
+  const arrears = moneyOrZero(outstanding);
+  const net = moneyOrZero(periodCharges + arrears);
+  if (preview) return net;
+  if (issuedAmountDue != null && Number.isFinite(Number(issuedAmountDue))) {
+    const cash = moneyOrZero(issuedAmountDue);
+    if (cash > 0) return cash;
+    if (arrears < 0) return moneyOrZero(arrears);
+    return 0;
+  }
+  return net;
+}
+
+/** Bills owed minus wallet; negative = credit. Always set when either side has a value. */
+function receiptOutstanding(
+  billsOutstanding: number | null | undefined,
+  walletBalance: number | string | null | undefined,
+): number | undefined {
+  const hasBills = billsOutstanding != null && Number.isFinite(Number(billsOutstanding));
+  const wallet = parseWalletBalance(walletBalance);
+  if (!hasBills && (wallet == null || wallet <= 0)) return undefined;
+  return moneyOrZero((hasBills ? Number(billsOutstanding) : 0) - (wallet ?? 0));
+}
+
+function moneyOrZero(value: number | string | null | undefined) {
+  const amount = Number(value ?? 0);
+  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+}
+
+function parseCoord(value: unknown): number | null {
+  if (value == null || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(n)) return null;
+  return n;
+}
+
+function savedCoords(location: MeterLocation | null): PhoneCoords | null {
+  if (!location || location.has_location === false) return null;
+  const latitude = parseCoord(location.latitude);
+  const longitude = parseCoord(location.longitude);
+  if (latitude == null || longitude == null) return null;
+  return { latitude, longitude };
+}
+
+function meterRecordCoords(meter: { gps_latitude?: string | null; gps_longitude?: string | null } | null): PhoneCoords | null {
+  if (!meter) return null;
+  const latitude = parseCoord(meter.gps_latitude);
+  const longitude = parseCoord(meter.gps_longitude);
+  if (latitude == null || longitude == null) return null;
+  return { latitude, longitude };
+}
+
+function navigateCoords(
+  location: MeterLocation | null,
+  meter: { gps_latitude?: string | null; gps_longitude?: string | null } | null,
+): PhoneCoords | null {
+  return savedCoords(location) ?? meterRecordCoords(meter);
+}
+
+function outstandingFromPayments(payments: CustomerPaymentBills): Omit<CustomerOutstanding, 'updatedAt'> {
+  const summary = payments.summary ?? {};
+  const money = (value: string | number | null | undefined) => {
+    const amount = Number(value ?? 0);
+    return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : 0;
+  };
+  return {
+    totalOutstanding: money(summary.total_outstanding),
+    amountDue: money(summary.amount_due ?? summary.total_outstanding),
+    overdueAmount: money(summary.overdue_amount),
+    unpaidBills: payments.bills?.length ?? 0,
+  };
+}
+
+function parseWalletBalance(value: string | number | null | undefined) {
+  if (value == null || value === '') return null;
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return null;
+  return Math.round(amount * 100) / 100;
 }
 
 function IssuedBillRow({
@@ -500,6 +886,14 @@ const styles = StyleSheet.create({
   identity: {
     padding: 16,
   },
+  identityTop: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 14,
+  },
+  identityCopy: {
+    flex: 1,
+  },
   name: {
     color: readerColors.text,
     fontSize: 24,
@@ -538,6 +932,39 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     textTransform: 'capitalize',
   },
+  outstandingBox: {
+    backgroundColor: readerColors.warningContainer,
+    borderRadius: 10,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  creditBox: {
+    backgroundColor: readerColors.okContainer,
+  },
+  outstandingLabel: {
+    color: readerColors.warning,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  creditLabel: {
+    color: readerColors.ok,
+  },
+  outstandingValue: {
+    color: readerColors.text,
+    fontSize: 22,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  creditValue: {
+    color: readerColors.ok,
+  },
+  overdue: {
+    color: readerColors.danger,
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
+  },
   card: {
     marginTop: 16,
     padding: 16,
@@ -551,6 +978,91 @@ const styles = StyleSheet.create({
     color: readerColors.primary,
     fontSize: 36,
     fontWeight: '400',
+  },
+  pinBadge: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  pinBadgeYes: {
+    backgroundColor: readerColors.okContainer,
+  },
+  pinBadgeNo: {
+    backgroundColor: readerColors.warningContainer,
+  },
+  pinDot: {
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  pinDotYes: {
+    backgroundColor: readerColors.ok,
+  },
+  pinDotNo: {
+    backgroundColor: readerColors.warning,
+  },
+  pinBadgeText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  pinBadgeTextYes: {
+    color: readerColors.ok,
+  },
+  pinBadgeTextNo: {
+    color: readerColors.warning,
+  },
+  pinData: {
+    backgroundColor: readerColors.surfaceContainer,
+    borderRadius: 10,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  pinDataLabel: {
+    color: readerColors.muted,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  pinDataValue: {
+    color: readerColors.text,
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  noPinCopy: {
+    color: readerColors.muted,
+    fontSize: 14,
+    marginBottom: 12,
+  },
+  locationActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  secondaryAction: {
+    backgroundColor: readerColors.primaryContainer,
+    borderRadius: 8,
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  secondaryActionText: {
+    color: readerColors.onPrimaryContainer,
+    fontWeight: '600',
+  },
+  clearPinText: {
+    color: readerColors.danger,
+    fontWeight: '600',
+  },
+  actionDisabled: {
+    opacity: 0.45,
   },
   section: {
     color: readerColors.text,

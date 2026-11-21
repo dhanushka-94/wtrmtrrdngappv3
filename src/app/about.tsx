@@ -6,6 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   APP_BRAND,
   APP_CLIENT,
+  APP_CLIENT_LOCATION,
+  APP_CLIENT_ORG,
+  APP_CLIENT_SCHEME,
   APP_LOGO,
   APP_TAGLINE,
   DEVELOPER_CREDIT,
@@ -40,7 +43,10 @@ export default function AboutScreen() {
       </View>
       <Text style={styles.section}>Client</Text>
       <View style={[materialCard, styles.card]}>
-        <Text style={styles.company}>Client: {APP_CLIENT}</Text>
+        <Text style={styles.company}>{APP_CLIENT_ORG}</Text>
+        <Text style={styles.body}>
+          {APP_CLIENT_SCHEME} · {APP_CLIENT}, {APP_CLIENT_LOCATION}
+        </Text>
       </View>
       <Text style={styles.section}>Developer contacts</Text>
       <View style={[materialCard, styles.card]}>

@@ -1,7 +1,8 @@
-import { ApiError, isOfflineError } from '@/api/client';
+import { ApiError, isMaintenanceError, isOfflineError } from '@/api/client';
 import { bulkSyncReadings, createBill, getRates, submitReading } from '@/api/readings';
 import type { MeterCondition, ReadingAccuracy, ServerBill, SubmitReadingResult } from '@/api/types';
 import { colomboTimestamp, todayInColombo } from '@/lib/format';
+import { isMaintenanceActive, maintenanceMessage } from '@/lib/maintenance';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import {
   enqueueReading,
@@ -10,12 +11,14 @@ import {
   markReadingSynced,
   pendingReadings,
   saveTariffs,
+  setCustomerWalletBalance,
   type QueuedReading,
 } from '@/storage/offline';
 
 export type IssuedReceipt = {
   source: 'server' | 'phone';
   billNumber?: string;
+  paymentReceiptNumber?: string;
   previousReading: number;
   currentReading: number;
   consumption: number;
@@ -23,6 +26,10 @@ export type IssuedReceipt = {
   fixedCharge: number;
   otherCharges: number;
   total: number;
+  walletApplied?: number;
+  amountDue?: number;
+  /** Remaining customer wallet after this bill’s wallet apply. */
+  remainingWallet?: number;
   currency: string;
   dueDate?: string;
   status: string;
@@ -42,6 +49,9 @@ type IssueInput = {
   notes?: string;
   meterCondition: MeterCondition;
   readingAccuracy: ReadingAccuracy;
+  walletBalance?: number | string | null;
+  gpsLatitude?: number;
+  gpsLongitude?: number;
 };
 
 export async function refreshTariffs(token: string) {
@@ -61,6 +71,9 @@ export async function syncQueuedReadings(token: string, onProgress?: (percent: n
   if (waiting.length === 0) {
     onProgress?.(100);
     return { synced: 0, failed: 0, pending: 0 };
+  }
+  if (isMaintenanceActive()) {
+    throw new ApiError(maintenanceMessage(), 503);
   }
 
   onProgress?.(5);
@@ -97,12 +110,16 @@ export async function syncQueuedReadings(token: string, onProgress?: (percent: n
       await markReadingFailed(item.localId, syncErrorMessage(row.error));
       continue;
     }
-    let billNumber = row.data?.bill?.bill_number;
-    if (readingId && !billNumber) {
+
+    let bill = row.data?.bill ?? row.data?.receipt_data?.charges;
+    let receiptData = row.data?.receipt_data;
+    if (readingId && !bill?.bill_number) {
       try {
         const created = await createBill(token, readingId);
-        billNumber = created.bill.bill_number;
+        bill = created.bill;
+        receiptData = created.receipt_data ?? receiptData;
       } catch (error) {
+        if (isMaintenanceError(error)) throw error;
         if (!isOfflineError(error)) {
           failed += 1;
           finished += 1;
@@ -112,10 +129,33 @@ export async function syncQueuedReadings(token: string, onProgress?: (percent: n
         }
       }
     }
+
+    const walletApplied =
+      bill?.wallet_applied != null
+        ? numberOr(bill.wallet_applied, item.walletApplied ?? 0)
+        : item.walletApplied;
+    const amountDue =
+      bill?.amount_due != null ? numberOr(bill.amount_due, item.amountDue ?? item.price.total) : item.amountDue;
+    const remainingWallet = remainingWalletFrom(
+      row.data?.customer?.wallet_balance ?? bill?.wallet_balance,
+      item.walletBalance,
+      walletApplied,
+    );
+    const paymentReceiptNumber =
+      receiptData?.payment?.receipt_number ??
+      bill?.payment?.receipt_number ??
+      (walletApplied && walletApplied > 0 ? receiptData?.receipt_number : undefined);
+
     synced += 1;
     finished += 1;
     onProgress?.(40 + Math.round((finished / waiting.length) * 60));
-    await markReadingSynced(item.localId, billNumber);
+    await markReadingSynced(item.localId, {
+      serverBillNumber: bill?.bill_number,
+      paymentReceiptNumber,
+      walletApplied,
+      amountDue,
+      remainingWallet,
+    });
   }
 
   onProgress?.(100);
@@ -124,6 +164,9 @@ export async function syncQueuedReadings(token: string, onProgress?: (percent: n
 }
 
 export async function issueReading(input: IssueInput, tariffs: TariffTable): Promise<IssuedReceipt> {
+  if (isMaintenanceActive()) {
+    throw new ApiError(maintenanceMessage(), 503);
+  }
   const readingDate = todayInColombo();
   const store = await loadOfflineStore();
   const existing = store.queue.find(
@@ -138,6 +181,11 @@ export async function issueReading(input: IssueInput, tariffs: TariffTable): Pro
   }
 
   try {
+    const hasGps =
+      input.gpsLatitude != null &&
+      input.gpsLongitude != null &&
+      Number.isFinite(input.gpsLatitude) &&
+      Number.isFinite(input.gpsLongitude);
     const saved = await submitReading(input.token, {
       customer_id: input.customerId,
       meter_id: input.meterId,
@@ -146,10 +194,21 @@ export async function issueReading(input: IssueInput, tariffs: TariffTable): Pro
       meter_condition: input.meterCondition,
       reading_accuracy: input.readingAccuracy,
       ...(input.notes ? { notes: input.notes } : {}),
+      ...(hasGps
+        ? {
+            gps_latitude: input.gpsLatitude,
+            gps_longitude: input.gpsLongitude,
+          }
+        : {}),
     });
-    return receiptFromServer(saved, price, input.previousReading, input.currentReading);
+    const receipt = receiptFromServer(saved, price, input);
+    if (receipt.remainingWallet != null) {
+      await setCustomerWalletBalance(input.customerId, receipt.remainingWallet);
+    }
+    return receipt;
   } catch (error) {
-    if (!isOfflineError(error)) throw error;
+    if (isMaintenanceError(error) || !isOfflineError(error)) throw error;
+    const share = walletShare(price.total, input.walletBalance);
     const queued: QueuedReading = {
       localId: `${input.meterId}-${readingDate}-${Date.now()}`,
       customerId: input.customerId,
@@ -165,6 +224,9 @@ export async function issueReading(input: IssueInput, tariffs: TariffTable): Pro
       meterNumber: input.meterNumber,
       customerType: input.customerType,
       previousReading: input.previousReading,
+      walletBalance: numericWallet(input.walletBalance),
+      walletApplied: share.walletApplied,
+      amountDue: share.amountDue,
       price,
       status: 'pending',
     };
@@ -173,18 +235,36 @@ export async function issueReading(input: IssueInput, tariffs: TariffTable): Pro
   }
 }
 
-function receiptFromServer(saved: SubmitReadingResult, local: PriceResult, previousReading: number, currentReading: number): IssuedReceipt {
+function receiptFromServer(saved: SubmitReadingResult, local: PriceResult, input: IssueInput): IssuedReceipt {
   const bill = saved.bill ?? saved.receipt_data?.charges;
+  const total = numberOr(bill?.total, local.total);
+  const share = walletShare(total, input.walletBalance);
+  const walletApplied = bill?.wallet_applied != null ? numberOr(bill.wallet_applied, 0) : share.walletApplied;
+  const amountDue =
+    bill?.amount_due != null ? numberOr(bill.amount_due, total) : roundMoney(Math.max(0, total - walletApplied));
+  const remainingWallet = remainingWalletFrom(
+    saved.customer?.wallet_balance ?? bill?.wallet_balance,
+    input.walletBalance,
+    walletApplied,
+  );
+  const paymentReceiptNumber =
+    saved.receipt_data?.payment?.receipt_number ??
+    bill?.payment?.receipt_number ??
+    (walletApplied > 0 ? saved.receipt_data?.receipt_number : undefined);
   return {
     source: 'server',
-    billNumber: bill?.bill_number ?? saved.receipt_data?.receipt_number,
-    previousReading: numberOr(saved.meter.previous_reading, previousReading),
-    currentReading: numberOr(saved.meter.current_reading, currentReading),
+    billNumber: bill?.bill_number,
+    paymentReceiptNumber,
+    previousReading: numberOr(saved.meter.previous_reading, input.previousReading),
+    currentReading: numberOr(saved.meter.current_reading, input.currentReading),
     consumption: numberOr(saved.meter.consumption, local.consumption),
     waterCharges: numberOr(bill?.water_charges, local.waterCharges),
     fixedCharge: numberOr(bill?.fixed_charges, local.fixedCharge),
     otherCharges: otherChargesFromBill(bill, local),
-    total: numberOr(bill?.total, local.total),
+    total,
+    walletApplied,
+    amountDue,
+    remainingWallet,
     currency: local.currency,
     dueDate: bill?.due_date,
     status: bill?.status ?? 'Saved',
@@ -193,9 +273,20 @@ function receiptFromServer(saved: SubmitReadingResult, local: PriceResult, previ
 }
 
 function receiptFromQueue(item: QueuedReading): IssuedReceipt {
+  const share =
+    item.walletApplied != null && item.amountDue != null
+      ? { walletApplied: item.walletApplied, amountDue: item.amountDue }
+      : item.walletBalance != null
+        ? walletShare(item.price.total, item.walletBalance)
+        : null;
+  const remainingWallet =
+    share && item.walletBalance != null
+      ? roundMoney(Math.max(0, item.walletBalance - share.walletApplied))
+      : undefined;
   return {
     source: 'phone',
     billNumber: item.serverBillNumber,
+    paymentReceiptNumber: item.paymentReceiptNumber,
     previousReading: item.previousReading,
     currentReading: item.currentReading,
     consumption: item.price.consumption,
@@ -203,19 +294,54 @@ function receiptFromQueue(item: QueuedReading): IssuedReceipt {
     fixedCharge: item.price.fixedCharge,
     otherCharges: item.price.otherCharges,
     total: item.price.total,
+    walletApplied: share?.walletApplied,
+    amountDue: share?.amountDue,
+    remainingWallet,
     currency: item.price.currency,
     status: item.status === 'failed' ? 'Needs another sync' : 'Saved on this phone',
     lines: item.price.lines,
   };
 }
 
+/** Extras on the slip. The server now includes the fixed charge inside other_charges. */
 function otherChargesFromBill(bill: ServerBill | null | undefined, local: PriceResult) {
   if (bill?.other_charges == null) return local.otherCharges;
   const other = Number(bill.other_charges);
   if (!Number.isFinite(other)) return local.otherCharges;
-  if (bill.fixed_charges != null) return other;
-  const fixed = local.fixedCharge;
-  return other >= fixed ? Math.round((other - fixed) * 100) / 100 : other;
+  const fixedSource = bill.fixed_charges != null ? Number(bill.fixed_charges) : local.fixedCharge;
+  const fixed = Number.isFinite(fixedSource) ? fixedSource : 0;
+  return other >= fixed ? roundMoney(other - fixed) : other;
+}
+
+/** Preview / offline: cash still due is bill total minus wallet credit used on this bill. */
+export function walletShare(total: number, walletBalance: number | string | null | undefined) {
+  const billTotal = roundMoney(Math.max(0, Number(total) || 0));
+  const wallet = roundMoney(Math.max(0, Number(walletBalance) || 0));
+  const walletApplied = roundMoney(Math.min(wallet, billTotal));
+  return { walletApplied, amountDue: roundMoney(billTotal - walletApplied) };
+}
+
+function remainingWalletFrom(
+  serverRemaining: string | number | null | undefined,
+  walletBefore: number | string | null | undefined,
+  walletApplied: number | undefined,
+) {
+  if (serverRemaining != null && serverRemaining !== '') {
+    const amount = Number(serverRemaining);
+    if (Number.isFinite(amount)) return roundMoney(Math.max(0, amount));
+  }
+  const before = Number(walletBefore);
+  if (!Number.isFinite(before)) return undefined;
+  return roundMoney(Math.max(0, before - (walletApplied ?? 0)));
+}
+
+function numericWallet(value: number | string | null | undefined) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? roundMoney(Math.max(0, amount)) : undefined;
+}
+
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
 }
 
 function numberOr(value: ServerBill[keyof ServerBill] | string | number | undefined, fallback: number) {

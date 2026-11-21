@@ -6,6 +6,142 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.26',
+    date: '21 Nov 2026',
+    notes: [
+      'Bill keeps Outstanding with a minus when wallet credit applies; remaining credit after this month’s bill shows as minus Amount due.',
+      'Payment section order is Outstanding, This month Bill, then Amount due.',
+      'Bill shows the meter reader name and contact number.',
+    ],
+  },
+  {
+    version: '2.0.25',
+    date: '21 Nov 2026',
+    notes: [
+      'Bill shows Balance left / credit handling and meter reader name and contact on the slip.',
+    ],
+  },
+  {
+    version: '2.0.24',
+    date: '20 Nov 2026',
+    notes: [
+      'Settings lets you select a paired Bluetooth printer, save it, and use it for bills and test prints.',
+    ],
+  },
+  {
+    version: '2.0.23',
+    date: '18 Nov 2026',
+    notes: [
+      'Wallet credit shows under Outstanding as a minus amount on the customer screen and bill.',
+      'Bill shows This month Bill, Outstanding, then Amount due (no Wallet applied line).',
+      'Bill labels are English, Sinhala, and Tamil in a compact top/bottom layout.',
+      'Bill footer shows developer Hotline 074 19 65 192; meter line is Meter Number.',
+      'Bill preview and print separate Customer, Readings, Charges, Payment, and Notices in bordered sections.',
+    ],
+  },
+  {
+    version: '2.0.22',
+    date: '16 Nov 2026',
+    notes: [
+      'Issuing a bill applies wallet credit to that bill and shows cash still due.',
+      'Offline issues estimate the wallet deduction from the downloaded route; upload confirms it on the server.',
+      'After issue or upload, the customer wallet balance on the phone is updated.',
+    ],
+  },
+  {
+    version: '2.0.21',
+    date: '15 Nov 2026',
+    notes: [
+      'Home can filter today’s route by division from a dropdown.',
+      'Meter reading is limited to 5 digits and opens the number pad.',
+      'Reader and customer profile photos show when the API provides them.',
+      'The side menu footer shows the developer credit.',
+    ],
+  },
+  {
+    version: '2.0.20',
+    date: '14 Nov 2026',
+    notes: [
+      'Meter location sits at the bottom of customer detail, with Remove pin when a pin exists and a clear no-pin message when it does not.',
+      'Fixed empty GPS fields wrongly showing as GPS pin available.',
+    ],
+  },
+  {
+    version: '2.0.19',
+    date: '14 Nov 2026',
+    notes: [
+      'Customer detail can save, clear, and navigate to the meter GPS pin in Google Maps.',
+      'Issue bill sends GPS when available so the meter pin is updated with the reading.',
+    ],
+  },
+  {
+    version: '2.0.18',
+    date: '11 Nov 2026',
+    notes: [
+      'The bill shows This month Bill, then outstanding, then Total as month bill plus outstanding.',
+      'Bill sections are separated with dividers, and customer type is no longer duplicated.',
+    ],
+  },
+  {
+    version: '2.0.17',
+    date: '11 Nov 2026',
+    notes: [
+      'Launch splash shows Dunsinane Community Water Supply Unit client branding and olexto developer branding.',
+    ],
+  },
+  {
+    version: '2.0.16',
+    date: '11 Nov 2026',
+    notes: ['The menu item is Download route, matching what the action does.'],
+  },
+  {
+    version: '2.0.15',
+    date: '11 Nov 2026',
+    notes: [
+      'Customer detail shows the current outstanding balance, including overdue when there is any.',
+      'The bill receipt shows the outstanding amount in English and Tamil.',
+    ],
+  },
+  {
+    version: '2.0.14',
+    date: '25 Oct 2026',
+    notes: [
+      'The bill shows Dunsinane Community Water Supply Unit, Scheme A, and Pundaluoya.',
+      'The bill warns, in Sinhala and Tamil, that the supply is disconnected if it is not paid within 14 days.',
+      'The bill includes Save water and the hotline 0767696404.',
+    ],
+  },
+  {
+    version: '2.0.13',
+    date: '25 Oct 2026',
+    notes: ['Maintenance shows the developer credit.'],
+  },
+  {
+    version: '2.0.12',
+    date: '25 Oct 2026',
+    notes: ['Scan is an icon, and the header bar uses a water wave.'],
+  },
+  {
+    version: '2.0.11',
+    date: '25 Oct 2026',
+    notes: ['A superadmin sees every customer on today’s route. Meter readers still see only their assigned customers.'],
+  },
+  {
+    version: '2.0.10',
+    date: '25 Oct 2026',
+    notes: ['The installed app stays open. Barcode scanning is included in the release build.'],
+  },
+  {
+    version: '2.0.9',
+    date: '25 Oct 2026',
+    notes: [
+      'When the office turns on maintenance, readings stay on hold and the phone shows that message. Sign-in still works.',
+      'A bill shows wallet credit and the cash still due.',
+      'Other charges no longer repeat the fixed charge.',
+      'Scanning a meter QR asks the server, so a meter can open even when it is not on today’s route.',
+    ],
+  },
+  {
     version: '2.0.8',
     date: '25 Oct 2026',
     notes: ['The opening screen uses the AquaBill mark, the estate name, and a short loading cue.'],

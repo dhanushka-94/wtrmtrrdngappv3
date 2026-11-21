@@ -8,12 +8,20 @@ import { ErrorText, PrimaryButton, materialCard, readerColors } from '@/componen
 import { RECEIPT_PAPER_MM } from '@/lib/receipt-slip';
 import { useSession } from '@/state/session';
 import { listConnectedPrinters, type ConnectedPrinter } from 'connected-printers';
-import { clearPrinter, loadPrinter, savePrinter, type SavedPrinter } from '@/storage/printer';
+import {
+  clearPrinter,
+  loadPrinter,
+  printerMatchesSaved,
+  printerUrlForPrint,
+  savePrinter,
+  type SavedPrinter,
+} from '@/storage/printer';
 
 export default function SettingsScreen() {
   const { status } = useSession();
   const insets = useSafeAreaInsets();
   const [printer, setPrinter] = useState<SavedPrinter | null>(null);
+  const [picked, setPicked] = useState<SavedPrinter | null>(null);
   const [devices, setDevices] = useState<ConnectedPrinter[]>([]);
   const [printerNote, setPrinterNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,8 +31,9 @@ export default function SettingsScreen() {
   const refreshPrinters = useCallback(async () => {
     const saved = await loadPrinter();
     setPrinter(saved);
+    setPicked(saved);
     if (Platform.OS !== 'android') {
-      setDevices(saved ? [{ name: saved.name, address: saved.url ?? '', connected: true }] : []);
+      setDevices(saved ? [{ name: saved.name, address: saved.url ?? saved.address ?? '', connected: true }] : []);
       return;
     }
     try {
@@ -50,16 +59,46 @@ export default function SettingsScreen() {
     }, [refreshPrinters]),
   );
 
-  async function onChoosePrinter() {
+  function onPickDevice(device: ConnectedPrinter) {
+    setError(null);
+    setNote(null);
+    setPicked({
+      name: device.name,
+      address: device.address,
+      url: `bt://${device.address}`,
+    });
+  }
+
+  async function onSavePrinter() {
+    if (!picked) {
+      setError('Select a printer from the list first.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await savePrinter(picked);
+      setPrinter(picked);
+      setNote(`Saved ${picked.name}. Bills and test prints will use this printer.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save this printer.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onChooseAirPrint() {
     setBusy(true);
     setError(null);
     setNote(null);
     try {
       const selected = await Print.selectPrinterAsync();
-      const saved = { name: selected.name, url: selected.url };
-      await savePrinter(saved);
-      setPrinter(saved);
-      setNote(`Connected to ${selected.name}. New bills will use this printer.`);
+      const next = { name: selected.name, url: selected.url };
+      setPicked(next);
+      await savePrinter(next);
+      setPrinter(next);
+      setNote(`Saved ${selected.name}. New bills will use this printer.`);
     } catch (caught) {
       if (!isCancel(caught)) setError(caught instanceof Error ? caught.message : 'Could not choose a printer.');
     } finally {
@@ -72,14 +111,21 @@ export default function SettingsScreen() {
     setError(null);
     setNote(null);
     try {
-      const saved = await loadPrinter();
+      const saved = (await loadPrinter()) ?? printer;
+      const printerUrl = printerUrlForPrint(saved);
       await Print.printAsync({
-        html: testHtml(),
+        html: testHtml(saved?.name),
         width: mmToPx(RECEIPT_PAPER_MM),
         height: mmToPx(48),
-        ...(saved?.url ? { printerUrl: saved.url } : {}),
+        ...(printerUrl ? { printerUrl } : {}),
       });
-      setNote('The phone print window is open. Choose the 58mm printer there.');
+      setNote(
+        saved
+          ? Platform.OS === 'ios'
+            ? `Sending test slip to ${saved.name}.`
+            : `Print window open. Choose ${saved.name} (your saved printer).`
+          : 'The phone print window is open. Choose the 58mm printer there.',
+      );
     } catch (caught) {
       if (!isCancel(caught)) setError(caught instanceof Error ? caught.message : 'Could not open the printer.');
     } finally {
@@ -90,49 +136,84 @@ export default function SettingsScreen() {
   async function onForget() {
     await clearPrinter();
     setPrinter(null);
-    setNote('Printer connection cleared.');
+    setPicked(null);
+    setNote('Saved printer cleared.');
     setError(null);
   }
 
   if (status !== 'signedIn') return <Redirect href="/login" />;
 
   const ios = Platform.OS === 'ios';
+  const canSave = picked != null && !printerMatchesSaved(picked, printer);
 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <View style={[materialCard, styles.card]}>
         <Text style={styles.kicker}>Printer connection</Text>
-        <Text style={styles.title}>{printer ? printer.name : ios ? 'Not connected' : 'Phone print window'}</Text>
+        <Text style={styles.title}>{printer ? printer.name : 'No printer saved'}</Text>
         <Text style={styles.body}>
-          Bills print on {RECEIPT_PAPER_MM}mm paper in English and Tamil.
+          Bills print on {RECEIPT_PAPER_MM}mm paper.
           {ios
-            ? ' Choose the printer once, and AquaBill will keep that connection on this iPhone.'
-            : ' This phone opens its print window when a bill is issued. Pick the 58mm printer there.'}
+            ? ' Choose an AirPrint printer, or pick one below, then save it for bills and test prints.'
+            : ' Pair the 58mm printer in Bluetooth settings, select it below, then save. Bills and test prints will use the saved printer.'}
         </Text>
         <ErrorText message={error} />
         {note ? <Text style={styles.note}>{note}</Text> : null}
+
         <Text style={styles.listLabel}>Connected printers</Text>
         {devices.length === 0 ? (
-          <Text style={styles.empty}>{printerNote ?? 'None connected. Pair the 58mm printer in the phone’s Bluetooth settings.'}</Text>
+          <Text style={styles.empty}>
+            {printerNote ?? 'None connected. Pair the 58mm printer in the phone’s Bluetooth settings, then open Settings again.'}
+          </Text>
         ) : (
-          devices.map((device) => (
-            <View key={`${device.address}-${device.name}`} style={styles.printerRow}>
-              <View style={[styles.dot, device.connected ? styles.dotOn : styles.dotOff]} />
-              <View style={styles.printerCopy}>
-                <Text style={styles.printerName}>{device.name}</Text>
-                <Text style={styles.printerState}>{device.connected ? 'Connected' : 'Paired'}</Text>
-              </View>
-            </View>
-          ))
+          devices.map((device) => {
+            const selected = printerMatchesSaved(device, picked);
+            const saved = printerMatchesSaved(device, printer);
+            return (
+              <Pressable
+                key={`${device.address}-${device.name}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => onPickDevice(device)}
+                style={[styles.printerRow, selected && styles.printerRowSelected]}
+              >
+                <View style={[styles.dot, device.connected ? styles.dotOn : styles.dotOff]} />
+                <View style={styles.printerCopy}>
+                  <Text style={styles.printerName}>{device.name}</Text>
+                  <Text style={styles.printerState}>
+                    {device.connected ? 'Connected' : 'Paired'}
+                    {saved ? ' · Saved' : selected ? ' · Selected' : ''}
+                  </Text>
+                </View>
+                <Text style={[styles.pickMark, selected && styles.pickMarkOn]}>{selected ? '✓' : ''}</Text>
+              </Pressable>
+            );
+          })
         )}
-        {ios ? (
-          <PrimaryButton label={busy ? 'Opening…' : printer ? 'Change printer' : 'Choose printer'} disabled={busy} onPress={onChoosePrinter} />
-        ) : (
-          <PrimaryButton label={busy ? 'Opening…' : 'Print a test slip'} disabled={busy} onPress={onTestPrint} />
-        )}
+
+        <View style={styles.actions}>
+          <PrimaryButton
+            label={busy ? 'Saving…' : printer && !canSave ? 'Printer saved' : 'Save selected printer'}
+            disabled={busy || !canSave}
+            onPress={onSavePrinter}
+          />
+          {ios ? (
+            <PrimaryButton
+              label={busy ? 'Opening…' : 'Choose AirPrint printer'}
+              disabled={busy}
+              onPress={onChooseAirPrint}
+            />
+          ) : null}
+          <PrimaryButton
+            label={busy ? 'Opening…' : 'Print a test slip'}
+            disabled={busy}
+            onPress={onTestPrint}
+          />
+        </View>
+
         {printer ? (
           <Pressable accessibilityRole="button" onPress={onForget} style={styles.forgetButton}>
-            <Text style={styles.forget}>Forget this printer</Text>
+            <Text style={styles.forget}>Forget saved printer</Text>
           </Pressable>
         ) : null}
       </View>
@@ -140,13 +221,19 @@ export default function SettingsScreen() {
   );
 }
 
-function testHtml() {
+function testHtml(printerName?: string) {
+  const line = printerName ? `<p style="text-align:center">Printer: ${escapeHtml(printerName)}</p>` : '';
   return `<!doctype html><html><body style="font-family:sans-serif;width:${RECEIPT_PAPER_MM}mm;margin:0">
     <p style="text-align:center;font-size:16px;font-weight:700">AQUABILL</p>
     <p style="text-align:center">Printer test</p>
+    ${line}
     <p style="text-align:center">${RECEIPT_PAPER_MM}mm paper</p>
     <p style="text-align:center">AquaBill by olexto</p>
   </body></html>`;
+}
+
+function escapeHtml(value: string) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 function mmToPx(mm: number) {
@@ -204,9 +291,18 @@ const styles = StyleSheet.create({
   },
   printerRow: {
     alignItems: 'center',
+    borderColor: readerColors.line,
+    borderRadius: 10,
+    borderWidth: 1,
     flexDirection: 'row',
     gap: 10,
     marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  printerRowSelected: {
+    backgroundColor: readerColors.primaryContainer,
+    borderColor: readerColors.primary,
   },
   dot: {
     borderRadius: 5,
@@ -231,6 +327,20 @@ const styles = StyleSheet.create({
     color: readerColors.muted,
     fontSize: 13,
     marginTop: 1,
+  },
+  pickMark: {
+    color: readerColors.primary,
+    fontSize: 18,
+    fontWeight: '700',
+    minWidth: 20,
+    textAlign: 'center',
+  },
+  pickMarkOn: {
+    color: readerColors.primary,
+  },
+  actions: {
+    gap: 10,
+    marginTop: 8,
   },
   forgetButton: {
     alignItems: 'center',

@@ -9,10 +9,16 @@ export const DEVELOPER_CREDIT = 'olexto Digital Solutions (Pvt) Ltd';
 export const APP_BRAND = 'AquaBill by olexto';
 export const APP_TAGLINE = 'Revolutionizing Water Utility Management Through Smart Technology';
 export const APP_CLIENT = 'Dunsinane Estate';
-export const DEVELOPER_PHONE = '074 196 51 92';
+export const APP_CLIENT_ORG = 'Dunsinane Community Water Supply Unit';
+export const APP_CLIENT_SCHEME = 'Scheme – A';
+export const APP_CLIENT_LOCATION = 'Pundaluoya';
+export const DEVELOPER_PHONE = '074 19 65 192';
 export const DEVELOPER_PHONE_LINK = 'tel:+94741965192';
 export const DEVELOPER_EMAIL = 'info@olexto.com';
 export const DEVELOPER_WEBSITE = 'https://olexto.com';
+
+/** Minimum time the branded splash stays visible so client/developer marks can be read. */
+export const SPLASH_MIN_MS = 2200;
 
 export function DeveloperCredit() {
   return (

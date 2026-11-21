@@ -1,8 +1,11 @@
 import { API_BASE_URL } from '@/api/config';
+import { noteMaintenanceResponse } from '@/lib/maintenance';
 
 type ErrorBody = {
   message?: string;
   errors?: Record<string, string[]>;
+  mobile_app_maintenance?: boolean;
+  data?: { mobile_app_maintenance?: boolean };
 };
 
 export class ApiError extends Error {
@@ -86,8 +89,28 @@ function requestHeaders(options: RequestOptions) {
   return headers;
 }
 
+/** Health and app info return their fields at the top level, not under data. */
+export async function apiRequestPublic<T>(path: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { headers: { Accept: 'application/json' } });
+  } catch {
+    throw new ApiError('Cannot reach the AquaBill server. Check the connection and try again.', 0);
+  }
+  const payload = (await response.json().catch(() => null)) as (ErrorBody & { data?: T }) | null;
+  if (!response.ok) {
+    noteMaintenanceResponse(response.status, payload);
+    throw new ApiError(payload?.message ?? `Request failed (${response.status})`, response.status, payload?.errors);
+  }
+  if (payload && typeof payload === 'object' && 'data' in payload && payload.data !== undefined) {
+    return payload.data;
+  }
+  return payload as T;
+}
+
 function readPayload<T>(payload: (ErrorBody & { data?: T }) | null, ok: boolean, status: number) {
   if (!ok) {
+    noteMaintenanceResponse(status, payload);
     const fieldMessage = firstFieldError(payload?.errors);
     throw new ApiError(fieldMessage ?? payload?.message ?? `Request failed (${status})`, status, payload?.errors);
   }
@@ -113,4 +136,8 @@ function firstFieldError(errors?: Record<string, string[]>): string | null {
 
 export function isOfflineError(error: unknown) {
   return error instanceof ApiError && error.status === 0;
+}
+
+export function isMaintenanceError(error: unknown) {
+  return error instanceof ApiError && error.status === 503;
 }

@@ -1,5 +1,5 @@
-import { apiRequest } from '@/api/client';
-import type { LoginResult, ReaderUser } from '@/api/types';
+import { apiRequest, apiRequestPublic } from '@/api/client';
+import type { AppConfig, LoginResult, ReaderUser } from '@/api/types';
 
 type LoginInput = {
   email: string;
@@ -29,5 +29,13 @@ export function logout(token: string) {
 }
 
 export function getProfile(token: string) {
-  return apiRequest<{ user: ReaderUser }>('/profile', { token });
+  return apiRequest<{ user: ReaderUser; app_config?: AppConfig }>('/profile', { token });
+}
+
+export function checkToken(token: string) {
+  return apiRequest<{ valid?: boolean; mobile_app_maintenance?: boolean }>('/check-token', { token });
+}
+
+export function getHealth() {
+  return apiRequestPublic<{ mobile_app_maintenance?: boolean }>('/health');
 }

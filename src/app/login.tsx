@@ -9,10 +9,11 @@ import { ConnectionBadge } from '@/components/connection-status';
 import { APP_BRAND, APP_CLIENT, APP_LOGO, APP_TAGLINE, DeveloperCredit } from '@/components/developer-credit';
 import { NoticeDialog } from '@/components/notice-dialog';
 import { ErrorText, Field, PrimaryButton, readerColors } from '@/components/reader-ui';
+import { maintenanceMessage } from '@/lib/maintenance';
 import { useSession } from '@/state/session';
 
 export default function LoginScreen() {
-  const { status, signIn, notice } = useSession();
+  const { status, signIn, notice, maintenance } = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +51,7 @@ export default function LoginScreen() {
             <Text style={styles.title}>Meter reading</Text>
             <Text style={styles.client}>{APP_CLIENT}</Text>
             {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            {maintenance ? <Text style={styles.notice}>{maintenanceMessage()}</Text> : null}
             <View style={styles.status}>
               <ConnectionBadge />
             </View>

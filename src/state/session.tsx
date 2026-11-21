@@ -2,12 +2,13 @@ import * as Device from 'expo-device';
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { checkToken, getHealth, getProfile, login, logout } from '@/api/auth';
 import { ApiError } from '@/api/client';
-import { getProfile, login, logout } from '@/api/auth';
 import type { ReaderUser } from '@/api/types';
-import { msUntilNextColomboMidnight, todayInColombo } from '@/lib/format';
-import { clearSession, loadSession, saveSession } from '@/storage/session';
 import { refreshTariffs } from '@/lib/billing';
+import { msUntilNextColomboMidnight, todayInColombo } from '@/lib/format';
+import { setMaintenance, subscribeMaintenance } from '@/lib/maintenance';
+import { clearSession, loadSession, saveSession } from '@/storage/session';
 
 type SessionStatus = 'loading' | 'signedOut' | 'signedIn';
 
@@ -16,6 +17,7 @@ type SessionValue = {
   token: string | null;
   user: ReaderUser | null;
   notice: string | null;
+  maintenance: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -27,6 +29,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<ReaderUser | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [maintenance, setMaintenanceState] = useState(false);
+
+  useEffect(() => subscribeMaintenance(setMaintenanceState), []);
+
+  useEffect(() => {
+    getHealth()
+      .then((health) => {
+        if (typeof health?.mobile_app_maintenance === 'boolean') setMaintenance(health.mobile_app_maintenance);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,6 +70,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setToken(saved.token);
         setUser(profile.user);
+        applyMaintenanceFlag(profile.app_config?.mobile_app_maintenance);
         setStatus('signedIn');
         refreshTariffs(saved.token).catch(() => undefined);
       } catch (error) {
@@ -96,6 +110,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setNotice(null);
     setToken(result.token);
     setUser(result.user);
+    applyMaintenanceFlag(result.app_config?.mobile_app_maintenance);
     setStatus('signedIn');
     refreshTariffs(result.token).catch(() => undefined);
   }, []);
@@ -136,19 +151,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
 
     arm();
+    if (token) refreshMaintenance(token, signOut);
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active') arm();
+      if (next === 'active') {
+        arm();
+        if (token) refreshMaintenance(token, signOut);
+      }
     });
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
       subscription.remove();
     };
-  }, [expireForNewDay, status]);
+  }, [expireForNewDay, signOut, status, token]);
 
   const value = useMemo(
-    () => ({ status, token, user, notice, signIn, signOut }),
-    [status, token, user, notice, signIn, signOut],
+    () => ({ status, token, user, notice, maintenance, signIn, signOut }),
+    [status, token, user, notice, maintenance, signIn, signOut],
   );
 
   return <SessionContext value={value}>{children}</SessionContext>;
@@ -160,6 +179,18 @@ export function useSession() {
     throw new Error('useSession must be used within SessionProvider');
   }
   return value;
+}
+
+function applyMaintenanceFlag(flag: boolean | undefined) {
+  if (typeof flag === 'boolean') setMaintenance(flag);
+}
+
+function refreshMaintenance(currentToken: string, signOut: () => Promise<void>) {
+  checkToken(currentToken)
+    .then((data) => applyMaintenanceFlag(data?.mobile_app_maintenance))
+    .catch((error) => {
+      if (error instanceof ApiError && error.status === 401) signOut();
+    });
 }
 
 function deviceName() {
