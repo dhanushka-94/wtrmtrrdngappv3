@@ -30,7 +30,8 @@ export const receiptCopy = {
   balanceLeft: { en: 'Balance left', si: 'ඉතිරි ශේෂය', ta: 'மீதித் தொகை' },
   total: { en: 'Total', si: 'මුළු එකතුව', ta: 'மொத்தம்' },
   amountDue: { en: 'Amount due', si: 'ගෙවිය යුතු මුදල', ta: 'செலுத்த வேண்டியது' },
-  meterReader: { en: 'Meter reader', si: 'මීටර් කියවන්නා', ta: 'மீட்டர் வாசிப்பாளர்' },
+  meterReader: { en: 'Meter reader', si: 'මනු කියවන්නා', ta: 'மீட்டர் வாசிப்பாளர்' },
+  projectHotline: { en: 'Hotline', si: '', ta: '' },
   due: { en: 'Due', si: 'ගෙවිය යුතු දිනය', ta: 'செலுத்த வேண்டிய தேதி' },
   saveWater: { en: 'Save water', si: 'ජලය සුරකින්න', ta: 'நீரைச் சேமியுங்கள்' },
   disconnectNotice: {
@@ -53,4 +54,6 @@ export const billIssuer = {
   name: 'Dunsinane Community Water Supply Unit',
   scheme: '(Scheme – A)',
   address: 'Dunsinane Estate, Pundaluoya',
+  /** Dunsinane water project hotline (field / customer contact). */
+  hotline: '076 76 96 404',
 } as const;

@@ -3,6 +3,7 @@ import type {
   BulkSyncResult,
   CreateBillResult,
   CustomerDetail,
+  CustomerHistory,
   MeterLocation,
   QrScanResult,
   SubmitReadingBody,
@@ -22,6 +23,10 @@ export function getTodayRoute(
 
 export function getCustomer(token: string, customerId: number) {
   return apiRequest<CustomerDetail>(`/meter-reading/customers/${customerId}`, { token });
+}
+
+export function getCustomerHistory(token: string, customerId: number) {
+  return apiRequest<CustomerHistory>(`/meter-reading/customers/${customerId}/history`, { token });
 }
 
 export function getMeterLocation(token: string, meterId: number) {

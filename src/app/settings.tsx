@@ -7,7 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorText, PrimaryButton, materialCard, readerColors } from '@/components/reader-ui';
 import { RECEIPT_PAPER_MM } from '@/lib/receipt-slip';
 import { useSession } from '@/state/session';
-import { listConnectedPrinters, type ConnectedPrinter } from 'connected-printers';
+import { listConnectedPrinters, sendDocumentToPrinter, type ConnectedPrinter } from 'connected-printers';
+import { buildTestDocument } from '@/lib/receipt-document';
 import {
   clearPrinter,
   loadPrinter,
@@ -112,6 +113,11 @@ export default function SettingsScreen() {
     setNote(null);
     try {
       const saved = (await loadPrinter()) ?? printer;
+      if (Platform.OS === 'android' && saved?.address) {
+        await sendDocumentToPrinter(saved.address, buildTestDocument(saved.name));
+        setNote(`Test slip sent to ${saved.name}.`);
+        return;
+      }
       const printerUrl = printerUrlForPrint(saved);
       await Print.printAsync({
         html: testHtml(saved?.name),

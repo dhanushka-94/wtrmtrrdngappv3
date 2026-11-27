@@ -1,6 +1,9 @@
 import * as Print from 'expo-print';
+import { Platform } from 'react-native';
+import { sendDocumentToPrinter } from 'connected-printers';
 
 import { DEVELOPER_CREDIT, DEVELOPER_PHONE } from '@/components/developer-credit';
+import { buildReceiptDocument } from '@/lib/receipt-document';
 import { billIssuer, receiptCopy, type ReceiptLabel } from '@/lib/receipt-copy';
 import { loadPrinter, printerUrlForPrint } from '@/storage/printer';
 import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
@@ -42,12 +45,17 @@ export type ReceiptSlipData = {
 };
 
 export async function printReceipt58(slip: ReceiptSlipData) {
-  const size = pageSize(slip);
   const printer = await loadPrinter();
+  // Android: send the bill straight to the saved Bluetooth printer.
+  if (Platform.OS === 'android' && printer?.address) {
+    await sendDocumentToPrinter(printer.address, buildReceiptDocument(slip));
+    return true;
+  }
+  const size = receiptPageSize(slip);
   const printerUrl = printerUrlForPrint(printer);
   try {
     await Print.printAsync({
-      html: receiptHtml(slip, size.heightMm),
+      html: buildReceiptHtml(slip),
       width: size.width,
       height: size.height,
       ...(printerUrl ? { printerUrl } : {}),
@@ -59,7 +67,12 @@ export async function printReceipt58(slip: ReceiptSlipData) {
   }
 }
 
-function pageSize(slip: ReceiptSlipData) {
+/** HTML for thermal print (58mm). On-screen preview uses ReceiptSlip with the same details. */
+export function buildReceiptHtml(slip: ReceiptSlipData) {
+  return receiptHtml(slip, receiptPageSize(slip).heightMm);
+}
+
+export function receiptPageSize(slip: ReceiptSlipData) {
   const wrapped = Math.ceil((slip.address.length + slip.customerName.length) / 22);
   const outstandingMm = slip.outstanding != null ? 16 : 0;
   const readerMm = slip.readerName || slip.readerPhone ? 18 : 0;
@@ -165,6 +178,7 @@ function receiptHtml(slip: ReceiptSlipData, heightMm: number) {
       <p class="center issuer">${escapeHtml(billIssuer.name)}</p>
       <p class="center scheme">${escapeHtml(billIssuer.scheme)}</p>
       <p class="center">${escapeHtml(billIssuer.address)}</p>
+      <p class="center">${escapeHtml(`${copy.projectHotline.en}: ${billIssuer.hotline}`)}</p>
       ${trilingual(copy.waterBill, true)}
       ${bill}
       ${paymentReceipt}
@@ -211,11 +225,10 @@ function readerBlock(slip: ReceiptSlipData, copy: typeof receiptCopy) {
 
 function section(title: ReceiptLabel, body: string, emphasize = false) {
   const klass = emphasize ? 'section pay' : 'section';
-  const si = title.si ? `<span class="section-alt">${escapeHtml(title.si)}</span>` : '';
   const ta = title.ta ? `<span class="section-alt">${escapeHtml(title.ta)}</span>` : '';
   return `<div class="${klass}">
     <div class="section-head">
-      <span class="section-title">${escapeHtml(title.en)}</span>${si}${ta}
+      <span class="section-title">${escapeHtml(title.en)}</span>${ta}
     </div>
     <div class="section-body">${body}</div>
   </div>`;
@@ -223,15 +236,13 @@ function section(title: ReceiptLabel, body: string, emphasize = false) {
 
 function trilingual(label: ReceiptLabel, center: boolean, notice = false) {
   const klass = [center ? 'center' : '', notice ? 'notice' : ''].filter(Boolean).join(' ');
-  const si = label.si ? `<span class="si">${escapeHtml(label.si)}</span>` : '';
   const ta = label.ta ? `<span class="ta">${escapeHtml(label.ta)}</span>` : '';
-  return `<p class="${klass}"><span class="en">${escapeHtml(label.en)}</span>${si}${ta}</p>`;
+  return `<p class="${klass}"><span class="en">${escapeHtml(label.en)}</span>${ta}</p>`;
 }
 
 function row(label: ReceiptLabel, value: string, strong = false) {
   const lines = [
     `<span class="en">${escapeHtml(label.en)}</span>`,
-    label.si ? `<span class="si">${escapeHtml(label.si)}</span>` : '',
     label.ta ? `<span class="ta">${escapeHtml(label.ta)}</span>` : '',
   ].join('');
   const amount = escapeHtml(value);

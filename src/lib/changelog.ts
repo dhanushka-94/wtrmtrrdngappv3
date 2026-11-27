@@ -6,6 +6,26 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.28',
+    date: '27 Nov 2026',
+    notes: [
+      'Bills and test slips print directly to the saved Bluetooth printer on Android, without the system print window.',
+      'Bluetooth permissions are declared so paired printers can be listed and used.',
+      'Bill and print show English and Tamil labels. Sinhala is removed from the bill and print.',
+      'Printed bill follows the on-screen preview: boxed sections, same order and wording.',
+      'Previous readings list shows up to the last 12 readings with a Reprint button on each, including readings taken on other phones.',
+    ],
+  },
+  {
+    version: '2.0.27',
+    date: '21 Nov 2026',
+    notes: [
+      'Bill header shows Dunsinane water project Hotline 076 76 96 404.',
+      'Meter reader Sinhala label is මනු කියවන්නා.',
+      'On-screen bill preview shows the same details as print, sized for reading on the phone.',
+    ],
+  },
+  {
     version: '2.0.26',
     date: '21 Nov 2026',
     notes: [

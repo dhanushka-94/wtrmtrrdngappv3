@@ -6,8 +6,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, isOfflineError } from '@/api/client';
 import { getCustomerPaymentBills } from '@/api/payments';
-import { getCustomer, getMeterLocation, updateMeterLocation } from '@/api/readings';
-import type { CustomerDetail, CustomerPaymentBills, MeterCondition, MeterLocation, ReadingAccuracy } from '@/api/types';
+import { getCustomer, getCustomerHistory, getMeterLocation, updateMeterLocation } from '@/api/readings';
+import type {
+  CustomerDetail,
+  CustomerHistory,
+  CustomerPaymentBills,
+  MeterCondition,
+  MeterLocation,
+  ReadingAccuracy,
+} from '@/api/types';
 import { HeaderAction } from '@/components/app-header';
 import { ConnectionBadge, ConnectionStrip } from '@/components/connection-status';
 import { DeveloperCredit } from '@/components/developer-credit';
@@ -22,7 +29,16 @@ import {
   googleMapsNavigateUrl,
   type PhoneCoords,
 } from '@/lib/device-location';
-import { formatColomboDateTime, formatDisplayDate, formatLkr, formatReading, numericReading, readingBlockReason, todayInColombo } from '@/lib/format';
+import {
+  colomboDay,
+  formatColomboDateTime,
+  formatDisplayDate,
+  formatLkr,
+  formatReading,
+  numericReading,
+  readingBlockReason,
+  todayInColombo,
+} from '@/lib/format';
 import { printReceipt58, type ReceiptSlipData } from '@/lib/receipt-slip';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import { useSession } from '@/state/session';
@@ -37,6 +53,18 @@ import {
   type CustomerOutstanding,
   type SavedBill,
 } from '@/storage/offline';
+
+/** How many earlier readings the customer screen lists. */
+const PREVIOUS_READINGS_SHOWN = 3;
+
+type PreviousReading = {
+  key: string;
+  date: string;
+  previous: number;
+  current: number;
+  consumption: number;
+  reader?: string;
+};
 
 const CONDITIONS: { value: MeterCondition; label: string }[] = [
   { value: 'good', label: 'Good' },
@@ -72,6 +100,7 @@ export default function CustomerScreen() {
   const [printError, setPrintError] = useState<string | null>(null);
   const [savedBills, setSavedBills] = useState<SavedBill[]>([]);
   const [reprintSlip, setReprintSlip] = useState<ReceiptSlipData | null>(null);
+  const [history, setHistory] = useState<CustomerHistory['readings'] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [tariffs, setTariffs] = useState<TariffTable | null>(null);
   const [usingSavedCopy, setUsingSavedCopy] = useState(false);
@@ -124,6 +153,12 @@ export default function CustomerScreen() {
           throw paymentsError;
         }
       }
+      try {
+        setHistory((await getCustomerHistory(token, customerId)).readings ?? []);
+      } catch (historyError) {
+        if (historyError instanceof ApiError && historyError.status === 401) throw historyError;
+        setHistory(null);
+      }
       if (next.meter?.id) {
         try {
           const pin = await getMeterLocation(token, next.meter.id);
@@ -145,6 +180,7 @@ export default function CustomerScreen() {
         const saved = await cachedCustomer(customerId);
         if (saved) {
           setDetail(saved);
+          setHistory(null);
           setUsingSavedCopy(true);
           navigation.setOptions({ title: saved.customer.name });
           setOutstanding(await cachedOutstanding(customerId));
@@ -211,6 +247,48 @@ export default function CustomerScreen() {
       outstanding: receiptOutstanding(outstanding?.totalOutstanding, detail.customer.wallet_balance),
     });
   }, [detail, issuedAt, outstanding?.totalOutstanding, receipt, user?.name, user?.phone]);
+
+  /**
+   * Every earlier reading we know about: the server's last 12 when online, otherwise the 5 saved with
+   * the customer. Readings billed from this phone are listed under "Issued bills" instead.
+   */
+  const previousReadings = useMemo<PreviousReading[]>(() => {
+    const rows: PreviousReading[] =
+      history && history.length > 0
+        ? history.map((item) => ({
+            key: `${item.reading_date}-${item.current_reading}`,
+            date: item.reading_date,
+            previous: Number(item.previous_reading),
+            current: Number(item.current_reading),
+            consumption: Number(item.consumption),
+            reader: item.reader_name ?? undefined,
+          }))
+        : (detail?.recent_readings ?? []).map((item) => ({
+            key: String(item.id),
+            date: item.date,
+            previous: Number(item.reading) - Number(item.consumption),
+            current: Number(item.reading),
+            consumption: Number(item.consumption),
+            reader: item.reader || undefined,
+          }));
+    const issued = new Set(savedBills.map((bill) => `${colomboDay(bill.readingDate)}|${Number(bill.currentReading)}`));
+    return rows.filter((row) => !issued.has(`${colomboDay(row.date)}|${row.current}`)).slice(0, PREVIOUS_READINGS_SHOWN);
+  }, [detail?.recent_readings, history, savedBills]);
+
+  /** Receipt for an earlier reading. Charges are recalculated from the stored rates. */
+  function slipForPrevious(row: PreviousReading): ReceiptSlipData | null {
+    if (!detail?.meter || !tariffs || !detail.customer.customer_type) return null;
+    if (![row.previous, row.current, row.consumption].every(Number.isFinite)) return null;
+    const price = priceConsumption(tariffs, detail.customer.customer_type, row.consumption);
+    if (!price) return null;
+    return slipForCustomer(detail, price, {
+      preview: false,
+      previousReading: row.previous,
+      currentReading: row.current,
+      readingDate: colomboDay(row.date),
+      readerName: row.reader,
+    });
+  }
 
   function applyMeterPin(pin: MeterLocation) {
     setMeterLocation(pin);
@@ -555,16 +633,24 @@ export default function CustomerScreen() {
         />
       ))}
 
-      <Text style={styles.section}>Recent readings</Text>
-      {detail.recent_readings.length === 0 ? <Text style={styles.meta}>No earlier readings.</Text> : null}
-      {detail.recent_readings.map((item) => (
-        <View key={item.id} style={[materialCard, styles.history]}>
-          <Text style={styles.historyReading}>{formatReading(item.reading)}</Text>
-          <Text style={styles.meta}>
-            {formatDisplayDate(item.date)} · {formatReading(item.consumption)} used units · {item.reader}
-          </Text>
-        </View>
-      ))}
+      <Text style={styles.section}>Previous readings</Text>
+      {previousReadings.length === 0 ? <Text style={styles.meta}>No earlier readings.</Text> : null}
+      {previousReadings.map((row) => {
+        const slip = slipForPrevious(row);
+        return (
+          <IssuedBillRow
+            key={row.key}
+            reading={row.current}
+            date={row.date}
+            consumption={row.consumption}
+            reader={row.reader}
+            onReprint={slip ? () => openReprint(slip) : undefined}
+          />
+        );
+      })}
+      {previousReadings.length > 0 ? (
+        <Text style={styles.meta}>Reprints of earlier readings use the current water rates.</Text>
+      ) : null}
 
       {detail.meter ? (
         <View style={[materialCard, styles.card]}>

@@ -1,21 +1,23 @@
 import type { ReactNode } from 'react';
-import { useWindowDimensions, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { DEVELOPER_CREDIT, DEVELOPER_PHONE } from '@/components/developer-credit';
 import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
 import { billIssuer, receiptCopy, type ReceiptLabel } from '@/lib/receipt-copy';
 import { RECEIPT_PAPER_MM, type ReceiptSlipData } from '@/lib/receipt-slip';
 
-const PAPER_DP = (RECEIPT_PAPER_MM / 25.4) * 160;
-
+/**
+ * On-screen preview: same details/sections as the printed bill, sized to read on the phone
+ * (not locked to physical 58mm). Print still uses the thermal HTML layout.
+ */
 export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
   const { width: screenWidth } = useWindowDimensions();
-  const width = Math.min(PAPER_DP, screenWidth - 36);
+  const width = Math.min(screenWidth - 36, 420);
   const copy = receiptCopy;
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.caption}>{RECEIPT_PAPER_MM}mm bill</Text>
+      <Text style={styles.caption}>{RECEIPT_PAPER_MM}mm bill · same details as print</Text>
       <View
         accessibilityLabel={`${RECEIPT_PAPER_MM} millimetre water bill, amount due ${formatLkr(slip.amountDue ?? slip.total)}`}
         style={[styles.paper, { width }]}
@@ -24,6 +26,9 @@ export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
           <Text style={styles.issuer}>{billIssuer.name}</Text>
           <Text style={styles.scheme}>{billIssuer.scheme}</Text>
           <Text style={styles.place}>{billIssuer.address}</Text>
+          <Text style={styles.place}>
+            {copy.projectHotline.en}: {billIssuer.hotline}
+          </Text>
           <Trilingual center label={copy.waterBill} tight />
           {slip.billNumber ? (
             <Trilingual center label={{ ...copy.bill, en: `${copy.bill.en} ${slip.billNumber}` }} tight />
@@ -67,11 +72,7 @@ export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
             <SlipRow label={copy.outstanding} value={formatLkr(slip.outstanding)} />
           ) : null}
           <SlipRow label={copy.periodCharges} value={formatLkr(slip.periodCharges)} />
-          <SlipRow
-            label={copy.amountDue}
-            value={formatLkr(slip.amountDue ?? slip.total)}
-            strong
-          />
+          <SlipRow label={copy.amountDue} value={formatLkr(slip.amountDue ?? slip.total)} strong />
           {slip.dueDate ? (
             <View style={styles.dueWrap}>
               <Trilingual center label={{ ...copy.due, en: `${copy.due.en} ${formatDisplayDate(slip.dueDate)}` }} tight />
@@ -87,8 +88,12 @@ export function ReceiptSlip({ slip }: { slip: ReceiptSlipData }) {
 
         {slip.readerName?.trim() || slip.readerPhone?.trim() ? (
           <Section title={copy.meterReader}>
-            {slip.readerName?.trim() ? <Text style={styles.identityName}>{slip.readerName.trim()}</Text> : null}
-            {slip.readerPhone?.trim() ? <Text style={styles.identityLine}>{slip.readerPhone.trim()}</Text> : null}
+            {slip.readerName?.trim() ? (
+              <Text style={[styles.identityName, styles.centerText]}>{slip.readerName.trim()}</Text>
+            ) : null}
+            {slip.readerPhone?.trim() ? (
+              <Text style={[styles.identityLine, styles.centerText]}>{slip.readerPhone.trim()}</Text>
+            ) : null}
           </Section>
         ) : null}
 
@@ -117,7 +122,6 @@ function Section({
     <View style={[styles.section, emphasize && styles.sectionEmphasize]}>
       <View style={styles.sectionHead}>
         <Text style={styles.sectionTitle}>{title.en}</Text>
-        {title.si ? <Text style={styles.sectionTitleAlt}>{title.si}</Text> : null}
         {title.ta ? <Text style={styles.sectionTitleAlt}>{title.ta}</Text> : null}
       </View>
       <View style={styles.sectionBody}>{children}</View>
@@ -150,11 +154,6 @@ function Trilingual({
       >
         {label.en}
       </Text>
-      {label.si ? (
-        <Text style={[notice ? styles.notice : styles.secondary, center && styles.centerText, tight && styles.tightSecondary]}>
-          {label.si}
-        </Text>
-      ) : null}
       {label.ta ? (
         <Text style={[notice ? styles.notice : styles.secondary, center && styles.centerText, tight && styles.tightSecondary]}>
           {label.ta}
@@ -169,7 +168,6 @@ function SlipRow({ label, value, strong }: { label: ReceiptLabel; value: string;
     <View style={styles.row}>
       <View style={styles.rowLabel}>
         <Text style={[styles.english, strong && styles.strong]}>{label.en}</Text>
-        {label.si ? <Text style={styles.secondary}>{label.si}</Text> : null}
         {label.ta ? <Text style={styles.secondary}>{label.ta}</Text> : null}
       </View>
       <Text style={[styles.rowValue, strong && styles.strong]}>{value}</Text>
@@ -180,6 +178,7 @@ function SlipRow({ label, value, strong }: { label: ReceiptLabel; value: string;
 const styles = StyleSheet.create({
   wrap: {
     alignItems: 'center',
+    alignSelf: 'stretch',
     marginBottom: 12,
   },
   caption: {
@@ -189,11 +188,13 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   paper: {
+    alignSelf: 'center',
     backgroundColor: '#FFFFFF',
     borderColor: '#D5D5D5',
     borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    maxWidth: '100%',
+    paddingHorizontal: 10,
+    paddingVertical: 10,
   },
   headerBlock: {
     borderBottomColor: '#000000',
@@ -217,61 +218,61 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.6,
     textAlign: 'center',
   },
   sectionTitleAlt: {
     color: '#000000',
-    fontSize: 9,
-    lineHeight: 11,
+    fontSize: 10,
+    lineHeight: 12,
     textAlign: 'center',
   },
   sectionBody: {
-    paddingHorizontal: 6,
-    paddingVertical: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
   },
   issuer: {
     color: '#000000',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
   },
   scheme: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',
   },
   place: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     marginBottom: 2,
     textAlign: 'center',
   },
   date: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     textAlign: 'center',
   },
   identityName: {
     color: '#000000',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   identityLine: {
     color: '#000000',
-    fontSize: 11,
-    marginTop: 1,
+    fontSize: 12,
+    marginTop: 2,
   },
   dueWrap: {
     marginTop: 4,
   },
   notice: {
     color: '#000000',
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: 11,
+    lineHeight: 14,
     textAlign: 'center',
   },
   centerBlock: {
@@ -287,39 +288,39 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   tightText: {
-    lineHeight: 14,
+    lineHeight: 15,
   },
   tightSecondary: {
-    lineHeight: 13,
+    lineHeight: 14,
     marginTop: 0,
   },
   english: {
     color: '#000000',
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 15,
   },
   secondary: {
     color: '#000000',
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 13,
     marginTop: 0,
   },
   row: {
     flexDirection: 'row',
-    gap: 6,
+    gap: 8,
     justifyContent: 'space-between',
-    marginTop: 3,
+    marginTop: 4,
   },
   rowLabel: {
     flex: 1,
   },
   rowValue: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   strong: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   footerBlock: {
@@ -330,7 +331,7 @@ const styles = StyleSheet.create({
   },
   footerLine: {
     color: '#000000',
-    fontSize: 10,
+    fontSize: 11,
     textAlign: 'center',
   },
 });

@@ -9,12 +9,22 @@ export function todayInColombo(now = new Date()) {
 
 export function isCurrentColomboMonth(value: string | null | undefined, now = new Date()) {
   if (!value) return false;
-  const month = todayInColombo(now).slice(0, 7);
-  const plain = value.trim().slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(plain)) return plain.slice(0, 7) === month;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return false;
-  return todayInColombo(date).slice(0, 7) === month;
+  const day = colomboDay(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  return day.slice(0, 7) === todayInColombo(now).slice(0, 7);
+}
+
+/**
+ * Calendar day (YYYY-MM-DD) in Colombo time. Date-only values stay as they are; timestamps
+ * (often UTC) are converted, so a reading saved just after midnight in Colombo keeps its day.
+ */
+export function colomboDay(value: string | null | undefined) {
+  if (!value) return '';
+  const plain = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(plain)) return plain;
+  const date = new Date(plain);
+  if (Number.isNaN(date.getTime())) return plain.slice(0, 10);
+  return todayInColombo(date);
 }
 
 export function currentColomboMonthLabel(now = new Date()) {

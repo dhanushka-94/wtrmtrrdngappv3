@@ -92,6 +92,23 @@ export type CustomerDetail = {
   recent_readings: RecentReading[];
 };
 
+/** GET /meter-reading/customers/{id}/history: last 12 readings for the active meter. */
+export type CustomerHistory = {
+  customer_name?: string;
+  connection_number?: string;
+  total_readings?: number;
+  readings?: {
+    reading_date: string;
+    previous_reading: string | number;
+    current_reading: string | number;
+    consumption: string | number;
+    reader_name?: string | null;
+    reading_type?: string | null;
+    meter_condition?: string | null;
+    notes?: string | null;
+  }[];
+};
+
 export type MeterCondition = 'good' | 'damaged' | 'broken' | 'needs_repair';
 export type ReadingAccuracy = 'actual' | 'estimated';
 
