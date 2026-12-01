@@ -1,10 +1,13 @@
+// Built once: creating an Intl formatter is slow on phones and this runs for every route row.
+const COLOMBO_DAY_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Colombo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 export function todayInColombo(now = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Colombo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+  return COLOMBO_DAY_FORMAT.format(now);
 }
 
 export function isCurrentColomboMonth(value: string | null | undefined, now = new Date()) {

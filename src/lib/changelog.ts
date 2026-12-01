@@ -6,6 +6,19 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.29',
+    date: '1 Dec 2026',
+    notes: [
+      'Billing cycle is now the calendar month, the 1st to the end of each month.',
+      'Customers with missed months are listed under Missed readings in the menu, not on the home list. Each customer shows every missed month since their last reading.',
+      'A customer with missed months cannot get a new reading this month until the office fixes them and the route is downloaded again. The customer screen lists the missed months.',
+      'Customers who have never been read can still be read for the first time.',
+      'Home list is faster on phones with long routes.',
+      'Divisions on the home list come from the server and update when the route is downloaded.',
+      'Missed readings downloads the previous finished month from the server (for example the 265 not read in November). Those customers are listed for the reader and blocked from new readings; only the office web can add the missed ones.',
+    ],
+  },
+  {
     version: '2.0.28',
     date: '27 Nov 2026',
     notes: [

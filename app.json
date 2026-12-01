@@ -2,7 +2,7 @@
   "expo": {
     "name": "AquaBill",
     "slug": "water-reading-appv3",
-    "version": "2.0.28",
+    "version": "2.0.29",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "waterreadingappv3",
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 29,
+      "versionCode": 30,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.ACCESS_COARSE_LOCATION",

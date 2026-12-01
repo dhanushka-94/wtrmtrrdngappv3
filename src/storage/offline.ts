@@ -1,7 +1,7 @@
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import type { CustomerDetail, MeterCondition, ReadingAccuracy, TodayRoute } from '@/api/types';
+import type { CustomerDetail, DivisionListItem, MeterCondition, MissedMonthReport, ReadingAccuracy, TodayRoute } from '@/api/types';
 import type { PriceLine, PriceResult, TariffTable } from '@/lib/tariff';
 
 const FILE_NAME = 'aquabill-offline.json';
@@ -79,6 +79,10 @@ export type PhoneActivity = {
 type OfflineStore = {
   tariffs: TariffTable | null;
   route: TodayRoute | null;
+  /** Last list from GET /divisions, used for the division selector when offline. */
+  divisions: DivisionListItem[];
+  /** Previous finished month's missed-readings list from the server. */
+  missedMonth: MissedMonthReport | null;
   details: Record<string, CustomerDetail>;
   outstanding: Record<string, CustomerOutstanding>;
   queue: QueuedReading[];
@@ -94,6 +98,8 @@ const emptyActivity = (): PhoneActivity => ({
 const emptyStore = (): OfflineStore => ({
   tariffs: null,
   route: null,
+  divisions: [],
+  missedMonth: null,
   details: {},
   outstanding: {},
   queue: [],
@@ -111,6 +117,16 @@ export async function loadOfflineStore() {
     return {
       tariffs: parsed.tariffs ?? null,
       route: parsed.route ?? null,
+      divisions: Array.isArray(parsed.divisions) ? parsed.divisions : [],
+      missedMonth:
+        parsed.missedMonth &&
+        typeof parsed.missedMonth.month === 'string' &&
+        Array.isArray(parsed.missedMonth.customerIds)
+          ? {
+              month: parsed.missedMonth.month,
+              customerIds: parsed.missedMonth.customerIds.map(Number).filter((id): id is number => Number.isFinite(id)),
+            }
+          : null,
       details: parsed.details ?? {},
       outstanding: parsed.outstanding ?? {},
       queue: parsed.queue ?? [],
@@ -142,6 +158,18 @@ export function updateOfflineStore(change: (store: OfflineStore) => void) {
 export async function saveTariffs(tariffs: TariffTable) {
   await updateOfflineStore((store) => {
     store.tariffs = tariffs;
+  });
+}
+
+export async function saveDivisions(divisions: DivisionListItem[]) {
+  await updateOfflineStore((store) => {
+    store.divisions = divisions;
+  });
+}
+
+export async function saveMissedMonth(report: MissedMonthReport) {
+  await updateOfflineStore((store) => {
+    store.missedMonth = report;
   });
 }
 

@@ -1,11 +1,11 @@
 import { Redirect, useFocusEffect, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiError, isOfflineError } from '@/api/client';
-import { getTodayRoute, scanMeterQr } from '@/api/readings';
-import type { RouteCustomer, TodayRoute } from '@/api/types';
+import { getDivisions, getMissedReadingsMonth, getTodayRoute, scanMeterQr } from '@/api/readings';
+import type { DivisionListItem, MissedMonthReport, RouteCustomer, TodayRoute } from '@/api/types';
 import { HeaderMenuButton } from '@/components/app-header';
 import { ConnectionBadge, phoneIsOnline } from '@/components/connection-status';
 import { NoticeDialog } from '@/components/notice-dialog';
@@ -16,10 +16,13 @@ import { ProfileAvatar } from '@/components/profile-avatar';
 import { materialCard, readerColors, waterGradient } from '@/components/reader-ui';
 import { SideMenu } from '@/components/side-menu';
 import { syncQueuedReadings } from '@/lib/billing';
-import { currentColomboMonthLabel, formatDisplayDate, formatLkr, formatReading, isCurrentColomboMonth } from '@/lib/format';
+import { currentCycle, cycleLabel, previousCycle } from '@/lib/billing-cycle';
+import { ALL_DIVISIONS, buildDivisionOptions, customerDivisionKey, validDivisionFilter } from '@/lib/divisions';
+import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
 import { isSuperAdmin } from '@/lib/roles';
+import { localCyclesByCustomer, routeCustomerStatus, type ReadStatus } from '@/lib/reading-status';
 import { useSession } from '@/state/session';
-import { loadOfflineStore, markReadingsUploaded, pendingReadings, saveRoute } from '@/storage/offline';
+import { loadOfflineStore, markReadingsUploaded, pendingReadings, saveDivisions, saveMissedMonth, saveRoute } from '@/storage/offline';
 
 export default function RouteScreen() {
   const { status, token, user, signOut } = useSession();
@@ -29,10 +32,12 @@ export default function RouteScreen() {
   const loadedRoute = useRef(false);
   const [route, setRoute] = useState<TodayRoute | null>(null);
   const [query, setQuery] = useState('');
-  const [divisionFilter, setDivisionFilter] = useState<string>('all');
+  const [divisionFilter, setDivisionFilter] = useState<string>(ALL_DIVISIONS);
+  const [divisionList, setDivisionList] = useState<DivisionListItem[]>([]);
   const [divisionOpen, setDivisionOpen] = useState(false);
   const [readingFilter, setReadingFilter] = useState<ReadingFilter>('all');
-  const [readIds, setReadIds] = useState<Set<number>>(() => new Set());
+  const [localCycles, setLocalCycles] = useState<Map<number, Set<string>>>(() => new Map());
+  const [missedMonth, setMissedMonth] = useState<MissedMonthReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,10 +58,15 @@ export default function RouteScreen() {
   const restoreSaved = useCallback(async () => {
     const saved = await loadOfflineStore();
     setPendingCount(pendingReadings(saved).length);
-    setReadIds(customersReadThisMonth(saved.bills, saved.queue));
+    setLocalCycles(localCyclesByCustomer(saved.bills, saved.queue));
+    setMissedMonth(saved.missedMonth ?? null);
     setRouteUpdatedAt(saved.activity.routeUpdatedAt);
     setReadingsUploadedAt(saved.activity.readingsUploadedAt);
-    if (saved.route) setRoute(saved.route);
+    setDivisionList(saved.divisions ?? []);
+    if (saved.route) {
+      setRoute(saved.route);
+      setDivisionFilter((current) => validDivisionFilter(current, saved.route?.customers ?? []));
+    }
     return saved.route;
   }, []);
 
@@ -84,11 +94,37 @@ export default function RouteScreen() {
         },
         { unrestricted: isSuperAdmin(user?.role) },
       );
+      // If the division list cannot be loaded, keep the list saved on this phone.
+      const apiDivisions = await getDivisions(token).catch((caught: unknown) => {
+        if (caught instanceof ApiError && caught.status === 401) throw caught;
+        return null;
+      });
+      const previous = previousCycle();
+      const missedReport = previous
+        ? await getMissedReadingsMonth(token, previous)
+            .then((result) => ({
+              month: result.month,
+              customerIds: result.customers.map((customer) => customer.id),
+            }))
+            .catch((caught: unknown) => {
+              if (caught instanceof ApiError && caught.status === 401) throw caught;
+              return null;
+            })
+        : null;
       setRoutePercent(95);
       setRouteMessage('Saving the route on this phone');
       const updatedAt = await saveRoute(next);
+      if (apiDivisions) {
+        await saveDivisions(apiDivisions);
+        setDivisionList(apiDivisions);
+      }
+      if (missedReport) {
+        await saveMissedMonth(missedReport);
+        setMissedMonth(missedReport);
+      }
       setRouteUpdatedAt(updatedAt);
       setRoute(next);
+      setDivisionFilter((current) => validDivisionFilter(current, next.customers ?? []));
       setRoutePercent(100);
       setRouteMessage('Route downloaded');
       await pause(800);
@@ -192,9 +228,17 @@ export default function RouteScreen() {
     }, [navigation, restoreSaved, updateRoute, user?.role]),
   );
 
-  function openCustomer(id: number) {
-    router.push({ pathname: '/customer/[id]', params: { id: String(id) } });
-  }
+  const openCustomer = useCallback(
+    (id: number) => {
+      router.push({ pathname: '/customer/[id]', params: { id: String(id) } });
+    },
+    [router],
+  );
+
+  const openMissed = useCallback(() => {
+    setMenuOpen(false);
+    router.push('/missed');
+  }, [router]);
 
   function routeMatches(scanned: string) {
     const upper = scanned.trim().toUpperCase();
@@ -262,26 +306,48 @@ export default function RouteScreen() {
     }
   }
 
+  // These lists are computed once per change, not on every render or keystroke.
   const needle = query.trim().toLowerCase();
-  const allCustomers = route?.customers ?? [];
-  const divisionCounts = countByDivision(allCustomers);
-  const divisions = Object.keys(divisionCounts).sort((a, b) => a.localeCompare(b));
-  const customers = allCustomers.filter((customer) => {
-    if (divisionFilter !== 'all' && customerDivision(customer.address) !== divisionFilter) return false;
-    if (!needle) return true;
-    return [customer.name, customer.connection_number, customer.phone, customer.address, customer.meter?.meter_number]
-      .join(' ')
-      .toLowerCase()
-      .includes(needle);
-  });
-  const readCustomers = customers.filter((customer) => readThisMonth(customer, readIds));
-  const pendingCustomers = customers.filter((customer) => !readThisMonth(customer, readIds));
-  const sections = (
-    [
-      readingFilter === 'read' ? null : { key: 'pending', title: 'Pending to read', data: pendingCustomers },
-      readingFilter === 'pending' ? null : { key: 'read', title: 'Read this month', data: readCustomers },
-    ] as const
-  ).flatMap((section) => (section ? [section] : []));
+  const allCustomers = useMemo(() => route?.customers ?? [], [route]);
+  const statusById = useMemo(() => {
+    const map = new Map<number, ReadStatus>();
+    for (const customer of allCustomers) map.set(customer.id, routeCustomerStatus(customer, localCycles, missedMonth));
+    return map;
+  }, [allCustomers, localCycles, missedMonth]);
+  // Missed customers are listed under "Missed readings" in the menu, not on the home list.
+  const activeCustomers = useMemo(
+    () => allCustomers.filter((customer) => statusById.get(customer.id) !== 'missed'),
+    [allCustomers, statusById],
+  );
+  const missedCount = allCustomers.length - activeCustomers.length;
+  const divisionOptions = useMemo(() => buildDivisionOptions(activeCustomers, divisionList), [activeCustomers, divisionList]);
+  const activeDivision =
+    divisionFilter === ALL_DIVISIONS || divisionOptions.some((option) => option.key === divisionFilter) ? divisionFilter : ALL_DIVISIONS;
+  const selectedDivision = divisionOptions.find((option) => option.key === activeDivision);
+  const customers = useMemo(
+    () =>
+      activeCustomers.filter((customer) => {
+        if (activeDivision !== ALL_DIVISIONS && customerDivisionKey(customer) !== activeDivision) return false;
+        if (!needle) return true;
+        return [customer.name, customer.connection_number, customer.phone, customer.address, customer.meter?.meter_number]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle);
+      }),
+    [activeCustomers, activeDivision, needle],
+  );
+  const readCustomers = useMemo(() => customers.filter((customer) => statusById.get(customer.id) === 'read'), [customers, statusById]);
+  const pendingCustomers = useMemo(() => customers.filter((customer) => statusById.get(customer.id) !== 'read'), [customers, statusById]);
+  const sections = useMemo(
+    () =>
+      (
+        [
+          readingFilter === 'read' ? null : { key: 'pending', title: 'Pending to read', data: pendingCustomers },
+          readingFilter === 'pending' ? null : { key: 'read', title: 'Read this month', data: readCustomers },
+        ] as const
+      ).flatMap((section) => (section ? [section] : [])),
+    [pendingCustomers, readCustomers, readingFilter],
+  );
 
   if (status !== 'signedIn' || !token) {
     return <Redirect href="/login" />;
@@ -301,7 +367,7 @@ export default function RouteScreen() {
             <Text style={styles.reader}>Hi! {user?.name ?? route?.route_info.reader}</Text>
             <Text style={styles.meta}>
               {route
-                ? `${formatDisplayDate(route.route_info.date)} · ${customers.length === route.total_count ? route.total_count : `${customers.length} of ${route.total_count}`} customers`
+                ? `${formatDisplayDate(route.route_info.date)} · ${customers.length === activeCustomers.length ? activeCustomers.length : `${customers.length} of ${activeCustomers.length}`} customers`
                 : 'Loading today’s customers'}
             </Text>
           </View>
@@ -354,9 +420,9 @@ export default function RouteScreen() {
               <View style={styles.divisionSelectText}>
                 <Text style={styles.divisionSelectLabel}>Division</Text>
                 <Text style={styles.divisionSelectValue} numberOfLines={1}>
-                  {divisionFilter === 'all'
-                    ? `All divisions (${allCustomers.length})`
-                    : `${divisionFilter} (${divisionCounts[divisionFilter] ?? 0})`}
+                  {activeDivision === ALL_DIVISIONS
+                    ? `All divisions (${activeCustomers.length})`
+                    : `${selectedDivision?.name ?? 'Division'} (${selectedDivision?.count ?? 0})`}
                 </Text>
               </View>
               <Text style={styles.divisionCaret}>▾</Text>
@@ -376,6 +442,14 @@ export default function RouteScreen() {
                 onPress={() => setReadingFilter('read')}
               />
             </View>
+            {missedCount > 0 ? (
+              <Pressable accessibilityRole="button" onPress={openMissed} style={styles.missedBanner}>
+                <Text style={styles.missedBannerText}>
+                  {missedCount} customer{missedCount === 1 ? '' : 's'} with missed readings
+                </Text>
+                <Text style={styles.missedBannerAction}>View</Text>
+              </Pressable>
+            ) : null}
           </>
         ) : null}
       </View>
@@ -394,13 +468,13 @@ export default function RouteScreen() {
           renderSectionHeader={({ section }) => (
             <Text style={styles.sectionTitle}>
               {section.title}
-              {section.key === 'read' ? ` · ${currentColomboMonthLabel()}` : ''} · {section.data.length}
+              {section.key === 'read' ? ` · ${cycleLabel(currentCycle())}` : ''} · {section.data.length}
             </Text>
           )}
           renderSectionFooter={({ section }) =>
             section.data.length === 0 ? (
               <Text style={styles.sectionEmpty}>
-                {needle || divisionFilter !== 'all'
+                {needle || activeDivision !== ALL_DIVISIONS
                   ? 'No customers match that filter.'
                   : section.key === 'pending'
                     ? route && route.customers.length === 0
@@ -410,13 +484,10 @@ export default function RouteScreen() {
               </Text>
             ) : null
           }
-          renderItem={({ item }) => (
-            <CustomerRow
-              customer={item}
-              read={readThisMonth(item, readIds)}
-              onPress={() => openCustomer(item.id)}
-            />
-          )}
+          initialNumToRender={12}
+          renderItem={({ item }) => {
+            return <CustomerRow customer={item} status={statusById.get(item.id) ?? 'pending'} onOpen={openCustomer} />;
+          }}
         />
       )}
       {error && route ? <Text style={styles.banner}>{error}</Text> : null}
@@ -426,6 +497,8 @@ export default function RouteScreen() {
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         pendingCount={pendingCount}
+        missedCount={missedCount}
+        onOpenMissed={openMissed}
         routeBusy={routeBusy}
         uploadBusy={uploadBusy}
         onUpdateRoute={updateRoute}
@@ -453,24 +526,22 @@ export default function RouteScreen() {
           <View style={[materialCard, styles.divisionSheet]}>
             <Text style={styles.divisionSheetTitle}>Division</Text>
             <ScrollView style={styles.divisionList}>
-              {(['all', ...divisions] as const).map((item) => {
-                const selected = divisionFilter === item;
-                const label = item === 'all' ? 'All divisions' : item;
-                const count = item === 'all' ? allCustomers.length : (divisionCounts[item] ?? 0);
+              {[{ key: ALL_DIVISIONS, name: 'All divisions', count: activeCustomers.length }, ...divisionOptions].map((item) => {
+                const selected = activeDivision === item.key;
                 return (
                   <Pressable
-                    key={item}
+                    key={item.key}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
                     onPress={() => {
-                      setDivisionFilter(item);
+                      setDivisionFilter(item.key);
                       setDivisionOpen(false);
                     }}
                     style={[styles.divisionOption, selected && styles.divisionOptionSelected]}>
                     <Text style={[styles.divisionOptionLabel, selected && styles.divisionOptionLabelSelected]} numberOfLines={2}>
-                      {label}
+                      {item.name}
                     </Text>
-                    <Text style={[styles.divisionOptionCount, selected && styles.divisionOptionLabelSelected]}>{count}</Text>
+                    <Text style={[styles.divisionOptionCount, selected && styles.divisionOptionLabelSelected]}>{item.count}</Text>
                   </Pressable>
                 );
               })}
@@ -509,11 +580,27 @@ function RouteFooter() {
   return <DeveloperCredit />;
 }
 
-function CustomerRow({ customer, read, onPress }: { customer: RouteCustomer; read: boolean; onPress: () => void }) {
+const CustomerRow = memo(function CustomerRow({
+  customer,
+  status,
+  onOpen,
+}: {
+  customer: RouteCustomer;
+  status: ReadStatus;
+  onOpen: (id: number) => void;
+}) {
   const wallet = Number(customer.wallet_balance);
   const hasWallet = Number.isFinite(wallet) && wallet > 0;
+  const read = status === 'read';
+  const pill = read
+    ? { style: styles.statusRead, textStyle: styles.statusReadText, label: 'Read' }
+    : { style: styles.statusPending, textStyle: styles.statusPendingText, label: 'Pending' };
   return (
-    <Pressable accessibilityRole="button" android_ripple={{ color: readerColors.primaryContainer }} onPress={onPress} style={[materialCard, styles.row]}>
+    <Pressable
+      accessibilityRole="button"
+      android_ripple={{ color: readerColors.primaryContainer }}
+      onPress={() => onOpen(customer.id)}
+      style={[materialCard, styles.row]}>
       <ProfileAvatar uri={customer.profile_photo_url} name={customer.name} size={48} accessibilityLabel={`${customer.name} photo`} />
       <View style={styles.rowBody}>
         <Text style={styles.name}>{customer.name}</Text>
@@ -525,15 +612,15 @@ function CustomerRow({ customer, read, onPress }: { customer: RouteCustomer; rea
         {hasWallet ? <Text style={styles.wallet}>Outstanding {formatLkr(-wallet)}</Text> : null}
       </View>
       <View style={styles.readingCol}>
-        <View style={[styles.statusPill, read ? styles.statusRead : styles.statusPending]}>
-          <Text style={[styles.statusText, read ? styles.statusReadText : styles.statusPendingText]}>{read ? 'Read' : 'Pending'}</Text>
+        <View style={[styles.statusPill, pill.style]}>
+          <Text style={[styles.statusText, pill.textStyle]}>{pill.label}</Text>
         </View>
         <Text style={styles.readingLabel}>{read ? 'This month' : 'Previous'}</Text>
         <Text style={styles.reading}>{formatReading(customer.meter?.current_reading)}</Text>
       </View>
     </Pressable>
   );
-}
+});
 
 function FilterChip({ label, count, selected, onPress }: { label: string; count: number; selected: boolean; onPress: () => void }) {
   return (
@@ -549,44 +636,6 @@ function FilterChip({ label, count, selected, onPress }: { label: string; count:
 }
 
 type ReadingFilter = 'all' | 'pending' | 'read';
-
-/** Estate address format: "{Division}, Dunsinane Estate, Nuwara Eliya" */
-function customerDivision(address: string | null | undefined) {
-  const text = (address ?? '').trim();
-  if (!text) return 'Unknown';
-  const estateMatch = text.match(/^(.+?),\s*Dunsinane Estate\b/i);
-  if (estateMatch?.[1]) return estateMatch[1].trim();
-  const first = text.split(',')[0]?.trim();
-  return first || 'Unknown';
-}
-
-function countByDivision(customers: RouteCustomer[]) {
-  const counts: Record<string, number> = {};
-  for (const customer of customers) {
-    const division = customerDivision(customer.address);
-    counts[division] = (counts[division] ?? 0) + 1;
-  }
-  return counts;
-}
-
-function readThisMonth(customer: RouteCustomer, readIds: Set<number>) {
-  return readIds.has(customer.id) || isCurrentColomboMonth(customer.last_reading?.date);
-}
-
-function customersReadThisMonth(
-  bills: { customerId: number; readingDate: string; issuedAt: string }[],
-  queue: { customerId: number; readingDate: string; offlineTimestamp: string; status: string }[],
-) {
-  const ids = new Set<number>();
-  for (const bill of bills) {
-    if (isCurrentColomboMonth(bill.readingDate) || isCurrentColomboMonth(bill.issuedAt)) ids.add(bill.customerId);
-  }
-  for (const reading of queue) {
-    if (reading.status === 'failed') continue;
-    if (isCurrentColomboMonth(reading.readingDate) || isCurrentColomboMonth(reading.offlineTimestamp)) ids.add(reading.customerId);
-  }
-  return ids;
-}
 
 const scanMark = StyleSheet.create({
   box: {
@@ -662,6 +711,26 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingHorizontal: 12,
     paddingVertical: 6,
+  },
+  missedBanner: {
+    alignItems: 'center',
+    backgroundColor: readerColors.dangerContainer,
+    borderRadius: 8,
+    flexDirection: 'row',
+    gap: 12,
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  missedBannerText: {
+    color: readerColors.danger,
+    flex: 1,
+    fontWeight: '500',
+  },
+  missedBannerAction: {
+    color: readerColors.danger,
+    fontWeight: '700',
   },
   searchRow: {
     flexDirection: 'row',

@@ -13,6 +13,7 @@ import type {
   CustomerPaymentBills,
   MeterCondition,
   MeterLocation,
+  MissedMonthReport,
   ReadingAccuracy,
 } from '@/api/types';
 import { HeaderAction } from '@/components/app-header';
@@ -22,6 +23,7 @@ import { ProfileAvatar } from '@/components/profile-avatar';
 import { ErrorText, Field, materialCard, PrimaryButton, readerColors } from '@/components/reader-ui';
 import { ReceiptSlip } from '@/components/receipt-slip';
 import { issueReading, refreshTariffs, type IssuedReceipt } from '@/lib/billing';
+import { currentCycle, cycleLabel, cycleOfTimestamp, shortCycleLabel } from '@/lib/billing-cycle';
 import {
   formatCoordPair,
   getPhoneCoords,
@@ -40,6 +42,7 @@ import {
   todayInColombo,
 } from '@/lib/format';
 import { printReceipt58, type ReceiptSlipData } from '@/lib/receipt-slip';
+import { customerReadState, localCyclesByCustomer } from '@/lib/reading-status';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import { useSession } from '@/state/session';
 import {
@@ -108,6 +111,11 @@ export default function CustomerScreen() {
   const [meterLocation, setMeterLocation] = useState<MeterLocation | null>(null);
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  /** Months of readings known from the saved route and this phone; filled once the saved data is read. */
+  const [storedCycles, setStoredCycles] = useState<string[] | null>(null);
+  /** Missed months from the saved route (server reading_status), used when the customer detail is not loaded. */
+  const [storedServerMissed, setStoredServerMissed] = useState<string[] | null>(null);
+  const [storedMissedMonth, setStoredMissedMonth] = useState<MissedMonthReport | null>(null);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -194,6 +202,11 @@ export default function CustomerScreen() {
     } finally {
       const stored = await loadOfflineStore();
       setTariffs(stored.tariffs);
+      const listed = stored.route?.customers.find((item) => item.id === customerId);
+      const local = localCyclesByCustomer(stored.bills, stored.queue).get(customerId);
+      setStoredCycles([cycleOfTimestamp(listed?.last_reading?.date), ...(local ?? [])]);
+      setStoredServerMissed(listed?.reading_status?.missed_months ?? null);
+      setStoredMissedMonth(stored.missedMonth ?? null);
       setSavedBills(await issuedBillsFor(customerId));
       setLoading(false);
     }
@@ -205,6 +218,25 @@ export default function CustomerScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /** Readings this phone or the route already knows about, as months. */
+  const knownCycles = useMemo(
+    () => [
+      ...(storedCycles ?? []),
+      ...savedBills.map((bill) => cycleOfTimestamp(bill.readingDate)),
+      ...(detail?.recent_readings ?? []).map((item) => cycleOfTimestamp(item.date)),
+      ...(history ?? []).map((item) => cycleOfTimestamp(item.reading_date)),
+    ],
+    [detail?.recent_readings, history, savedBills, storedCycles],
+  );
+  const serverMissed = detail?.reading_status?.missed_months ?? storedServerMissed;
+  const { missed: missedMonths } = useMemo(
+    () => customerReadState(knownCycles, serverMissed, storedMissedMonth, customerId),
+    [knownCycles, customerId, serverMissed, storedMissedMonth],
+  );
+  /** Missed months can only be entered from the web office, so the app blocks every new reading for this customer. */
+  const missedBlocked = storedCycles != null && missedMonths.length > 0;
+  const readingDate = todayInColombo();
 
   const minimum = Number(detail?.meter?.current_reading ?? 0);
   const blockReason = readingBlockReason(reading, minimum);
@@ -223,12 +255,12 @@ export default function CustomerScreen() {
       preview: true,
       previousReading: minimum,
       currentReading: Number(reading),
-      readingDate: todayInColombo(),
+      readingDate,
       readerName: user?.name,
       readerPhone: user?.phone,
       outstanding: receiptOutstanding(outstanding?.totalOutstanding, detail.customer.wallet_balance),
     });
-  }, [detail, minimum, outstanding?.totalOutstanding, preview, reading, user?.name, user?.phone]);
+  }, [detail, minimum, outstanding?.totalOutstanding, preview, reading, readingDate, user?.name, user?.phone]);
 
   const issuedSlip = useMemo(() => {
     if (!detail?.meter || !receipt) return null;
@@ -381,6 +413,10 @@ export default function CustomerScreen() {
 
   async function onSubmit() {
     if (!token || !detail?.meter || !tariffs) return;
+    if (missedBlocked) {
+      setFormError(`Missed readings for ${missedMonths.map(shortCycleLabel).join(', ')}. A new reading cannot be added.`);
+      return;
+    }
     if (blockReason) {
       setFormError(blockReason);
       return;
@@ -400,6 +436,7 @@ export default function CustomerScreen() {
           customerType: detail.customer.customer_type,
           previousReading: minimum,
           currentReading: Number(reading),
+          readingDate,
           meterCondition: condition,
           readingAccuracy: accuracy,
           walletBalance: detail.customer.wallet_balance,
@@ -416,7 +453,7 @@ export default function CustomerScreen() {
       const issuedAtLabel = formatColomboDateTime();
       await saveIssuedBill({
         customerId: detail.customer.id,
-        readingDate: todayInColombo(),
+        readingDate,
         issuedAt: issuedAtLabel,
         billNumber: issued.billNumber,
         previousReading: issued.previousReading,
@@ -578,9 +615,19 @@ export default function CustomerScreen() {
         <Text style={styles.empty}>This customer has no active meter.</Text>
       )}
 
-      {detail.meter ? (
+      {detail.meter && missedBlocked ? (
+        <View style={[materialCard, styles.card, styles.blockedCard]}>
+          <Text style={styles.blockedTitle}>
+            Missed {missedMonths.length === 1 ? 'reading' : `${missedMonths.length} readings`} · cannot add a reading
+          </Text>
+          <Text style={styles.blockedText}>
+            No reading was taken for {missedMonths.map(shortCycleLabel).join(', ')}. A reading for {cycleLabel(currentCycle())} cannot be
+            added from this app. The office adds missed readings on the web. Then download the route again.
+          </Text>
+        </View>
+      ) : detail.meter ? (
         <View style={[materialCard, styles.card]}>
-          <Text style={styles.section}>New reading · {todayInColombo()}</Text>
+          <Text style={styles.section}>New reading · {readingDate}</Text>
           <Field
             label="Meter reading"
             // phone-pad → tel on web (mobile number pad); number-pad on native
@@ -598,7 +645,7 @@ export default function CustomerScreen() {
           {previewSlip ? <ReceiptSlip slip={previewSlip} /> : null}
           {!tariffs ? <Text style={styles.offline}>Connect once so the tariff can be saved for offline bills.</Text> : null}
           <ErrorText message={formError} />
-          <PrimaryButton label={submitting ? 'Issuing…' : 'Issue bill'} disabled={submitting || !tariffs} onPress={onSubmit} />
+          <PrimaryButton label={submitting ? 'Issuing…' : 'Issue bill'} disabled={submitting || !tariffs || storedCycles == null} onPress={onSubmit} />
           {issuedSlip ? (
             <Pressable accessibilityRole="button" onPress={() => onPrint(issuedSlip)} disabled={printing} style={styles.reprintButton}>
               <Text style={styles.reprintText}>{printing ? 'Printing…' : 'Reprint issued receipt'}</Text>
@@ -963,6 +1010,18 @@ function Choice({ label, selected, onPress }: { label: string; selected: boolean
 }
 
 const styles = StyleSheet.create({
+  blockedCard: {
+    backgroundColor: readerColors.dangerContainer,
+  },
+  blockedTitle: {
+    color: readerColors.danger,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  blockedText: {
+    color: readerColors.danger,
+    marginTop: 6,
+  },
   loader: {
     marginTop: 40,
   },

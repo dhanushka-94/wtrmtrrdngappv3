@@ -34,10 +34,56 @@ export type Meter = {
   installation_date?: string | null;
 };
 
+/** Server rule per meter: months from the first reading up to last month with no reading (oldest first). */
+export type ReadingStatus = {
+  missed_months: string[];
+  missed_count: number;
+  must_enter_first: string | null;
+  can_submit_current_month: boolean;
+};
+
 export type LastReading = {
   reading: string;
   date: string;
   reader: string;
+};
+
+/** Division object sent on route customers (match by id to GET /divisions). */
+export type RouteDivision = {
+  id: number;
+  code: string | null;
+  name: string;
+};
+
+/** One customer row from GET /meter-reading/missed-readings. */
+export type MissedReadingCustomer = {
+  id: number;
+  connection_number: string;
+  name: string;
+  phone?: string | null;
+  address?: string | null;
+  division_id?: number | null;
+  division_name?: string | null;
+  meter_id?: number | null;
+  meter_number?: string | null;
+  last_reading_date?: string | null;
+  outstanding?: number | string | null;
+};
+
+/** Saved on the phone after downloading the previous finished month's missed list. */
+export type MissedMonthReport = {
+  month: string;
+  customerIds: number[];
+};
+
+/** One row of GET /divisions. customers_count includes inactive customers. */
+export type DivisionListItem = {
+  id: number;
+  code: string | null;
+  name: string;
+  description?: string | null;
+  is_active: boolean;
+  customers_count: number;
 };
 
 export type RouteCustomer = {
@@ -49,8 +95,11 @@ export type RouteCustomer = {
   profile_photo_url?: string | null;
   customer_type?: string;
   wallet_balance?: number | string | null;
+  division_id?: number | null;
+  division?: RouteDivision | null;
   meter: Meter | null;
   last_reading: LastReading | null;
+  reading_status?: ReadingStatus | null;
   status: string;
 };
 
@@ -89,6 +138,7 @@ export type CustomerDetail = {
     wallet_balance?: number | string | null;
   };
   meter: Meter | null;
+  reading_status?: ReadingStatus | null;
   recent_readings: RecentReading[];
 };
 

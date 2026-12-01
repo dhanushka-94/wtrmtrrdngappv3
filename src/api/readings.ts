@@ -1,9 +1,12 @@
-import { apiRequest } from '@/api/client';
+import { ApiError, apiRequest } from '@/api/client';
+import { API_BASE_URL } from '@/api/config';
 import type {
   BulkSyncResult,
   CreateBillResult,
   CustomerDetail,
   CustomerHistory,
+  DivisionListItem,
+  MissedReadingCustomer,
   MeterLocation,
   QrScanResult,
   SubmitReadingBody,
@@ -19,6 +22,49 @@ export function getTodayRoute(
 ) {
   const path = options?.unrestricted ? '/meter-reading/route/today?unrestricted=1' : '/meter-reading/route/today';
   return apiRequest<TodayRoute>(path, { token, onDownloadProgress });
+}
+
+/** GET /divisions with every division (active and inactive). Names are sorted A to Z by the server. */
+export function getDivisions(token: string) {
+  return apiRequest<DivisionListItem[]>('/divisions?active=all', { token });
+}
+
+/** Every customer not read in a calendar month (pages through the list). Read-only. */
+export async function getMissedReadingsMonth(token: string, month: string) {
+  const customers: MissedReadingCustomer[] = [];
+  let page = 1;
+  let lastPage = 1;
+  const perPage = 200;
+  while (page <= lastPage) {
+    const q = new URLSearchParams({
+      month,
+      page: String(page),
+      per_page: String(perPage),
+    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}/meter-reading/missed-readings?${q}`, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      throw new ApiError('Cannot reach the AquaBill server. Check the connection and try again.', 0);
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      message?: string;
+      data?: { customers?: MissedReadingCustomer[] };
+      pagination?: { last_page?: number };
+    } | null;
+    if (!response.ok) {
+      throw new ApiError(payload?.message ?? `Request failed (${response.status})`, response.status);
+    }
+    customers.push(...(payload?.data?.customers ?? []));
+    lastPage = payload?.pagination?.last_page ?? page;
+    page += 1;
+  }
+  return { month, customers };
 }
 
 export function getCustomer(token: string, customerId: number) {

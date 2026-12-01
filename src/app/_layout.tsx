@@ -70,6 +70,7 @@ function RootNavigator() {
         <Stack.Screen name="login" options={{ headerShown: false, headerRight: () => null }} />
         <Stack.Screen name="index" options={{ title: "Today's route" }} />
         <Stack.Screen name="customer/[id]" options={{ title: 'Customer' }} />
+        <Stack.Screen name="missed" options={{ title: 'Missed readings' }} />
         <Stack.Screen name="rates" options={{ title: 'Rates' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="about" options={{ title: 'About' }} />

@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,10 +12,26 @@ import { formatActivityStamp } from '@/lib/format';
 
 const MENU_WIDTH = 300;
 
+type MenuIconName = NonNullable<SymbolViewProps['name']>;
+
+const MENU_ICONS = {
+  download: { ios: 'arrow.down.circle', android: 'download', web: 'download' },
+  upload: { ios: 'arrow.up.circle', android: 'upload', web: 'upload' },
+  missed: { ios: 'calendar.badge.exclamationmark', android: 'event_busy', web: 'event_busy' },
+  rates: { ios: 'banknote', android: 'payments', web: 'payments' },
+  settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
+  changelog: { ios: 'list.bullet.rectangle', android: 'history', web: 'history' },
+  about: { ios: 'info.circle', android: 'info', web: 'info' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
+} as const satisfies Record<string, MenuIconName>;
+
+
 export function SideMenu({
   open,
   onClose,
   pendingCount,
+  missedCount,
+  onOpenMissed,
   routeBusy,
   uploadBusy,
   onUpdateRoute,
@@ -28,6 +45,8 @@ export function SideMenu({
   open: boolean;
   onClose: () => void;
   pendingCount: number;
+  missedCount: number;
+  onOpenMissed: () => void;
   routeBusy: boolean;
   uploadBusy: boolean;
   onUpdateRoute: () => void;
@@ -100,7 +119,7 @@ export function SideMenu({
               <Text style={styles.brand}>AquaBill</Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Close menu" hitSlop={8} onPress={onClose} style={styles.close}>
-              <Text style={styles.closeText}>×</Text>
+              <SymbolView name={MENU_ICONS.close} size={14} tintColor={readerColors.text} weight="semibold" />
             </Pressable>
           </View>
 
@@ -108,7 +127,7 @@ export function SideMenu({
             <Text style={styles.section}>Today</Text>
             <View style={styles.group}>
               <MenuItem
-                mark="↓"
+                icon={MENU_ICONS.download}
                 label="Download route"
                 detail="Today’s customers for this phone"
                 stamp={stampLine('Downloaded', routeUpdatedAt)}
@@ -119,7 +138,7 @@ export function SideMenu({
                 }}
               />
               <MenuItem
-                mark="↑"
+                icon={MENU_ICONS.upload}
                 label="Upload readings"
                 detail={waiting}
                 stamp={stampLine('Sent', readingsUploadedAt)}
@@ -130,18 +149,44 @@ export function SideMenu({
                   onUploadReadings();
                 }}
               />
-              <MenuItem mark="Rs" label="Rates" detail="Tariff for this estate" disabled={busy} onPress={() => openScreen('/rates')} last />
+              <MenuItem
+                icon={MENU_ICONS.missed}
+                label="Missed readings"
+                detail={missedCount > 0 ? 'Cannot be read until the office fixes them' : 'No missed readings'}
+                badge={missedCount > 0 ? String(missedCount) : undefined}
+                danger
+                onPress={onOpenMissed}
+              />
+              <MenuItem
+                icon={MENU_ICONS.rates}
+                label="Rates"
+                detail="Tariff for this estate"
+                disabled={busy}
+                onPress={() => openScreen('/rates')}
+                last
+              />
             </View>
 
             <Text style={styles.section}>More</Text>
             <View style={styles.group}>
-              <MenuItem label="Settings" detail="Printer" onPress={() => openScreen('/settings')} />
-              <MenuItem label="Changelog" detail={versionLabel(APP_VERSION)} onPress={() => openScreen('/changelog')} />
-              <MenuItem label="About" detail="App and contacts" onPress={() => openScreen('/about')} last />
+              <MenuItem icon={MENU_ICONS.settings} label="Settings" detail="Printer" onPress={() => openScreen('/settings')} />
+              <MenuItem
+                icon={MENU_ICONS.changelog}
+                label="Changelog"
+                detail={versionLabel(APP_VERSION)}
+                onPress={() => openScreen('/changelog')}
+              />
+              <MenuItem icon={MENU_ICONS.about} label="About" detail="App and contacts" onPress={() => openScreen('/about')} last />
             </View>
           </ScrollView>
 
           <Pressable accessibilityRole="button" onPress={onSignOut} style={styles.signOut}>
+            <SymbolView
+              name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }}
+              size={18}
+              tintColor={readerColors.danger}
+              weight="medium"
+            />
             <Text style={styles.signOutText}>Log out</Text>
           </Pressable>
           <DeveloperCredit />
@@ -157,20 +202,22 @@ function stampLine(label: string, value: string | null | undefined) {
 }
 
 function MenuItem({
-  mark,
+  icon,
   label,
   detail,
   stamp,
   badge,
+  danger,
   disabled,
   last,
   onPress,
 }: {
-  mark?: string;
+  icon: MenuIconName;
   label: string;
   detail?: string | null;
   stamp?: string | null;
   badge?: string;
+  danger?: boolean;
   disabled?: boolean;
   last?: boolean;
   onPress: () => void;
@@ -183,19 +230,22 @@ function MenuItem({
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.item, !last && styles.itemGap, pressed && styles.itemPressed, disabled && styles.disabled]}>
-      {mark ? (
-        <View style={styles.mark}>
-          <Text style={styles.markText}>{mark}</Text>
-        </View>
-      ) : null}
+      <View style={[styles.mark, danger && styles.markDanger]}>
+        <SymbolView
+          name={icon}
+          size={18}
+          tintColor={danger ? readerColors.danger : readerColors.primary}
+          weight="medium"
+        />
+      </View>
       <View style={styles.itemCopy}>
         <Text style={styles.itemLabel}>{label}</Text>
         {detail ? <Text style={styles.itemDetail}>{detail}</Text> : null}
         {stamp ? <Text style={styles.itemStamp}>{stamp}</Text> : null}
       </View>
       {badge ? (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge}</Text>
+        <View style={[styles.badge, danger && styles.badgeDanger]}>
+          <Text style={[styles.badgeText, danger && styles.badgeTextDanger]}>{badge}</Text>
         </View>
       ) : null}
     </Pressable>
@@ -258,11 +308,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 32,
   },
-  closeText: {
-    color: readerColors.text,
-    fontSize: 22,
-    lineHeight: 24,
-  },
   scroll: {
     flex: 1,
   },
@@ -310,10 +355,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 36,
   },
-  markText: {
-    color: readerColors.primary,
-    fontSize: 14,
-    fontWeight: '700',
+  markDanger: {
+    backgroundColor: readerColors.dangerContainer,
   },
   itemCopy: {
     flex: 1,
@@ -341,6 +384,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
+  badgeDanger: {
+    backgroundColor: readerColors.dangerContainer,
+  },
+  badgeTextDanger: {
+    color: readerColors.danger,
+  },
   badgeText: {
     color: readerColors.warning,
     fontSize: 12,
@@ -350,11 +399,15 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   signOut: {
+    alignItems: 'center',
     borderTopColor: readerColors.line,
     borderTopWidth: StyleSheet.hairlineWidth,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'flex-start',
     marginHorizontal: 16,
     minHeight: 52,
+    paddingHorizontal: 8,
   },
   signOutText: {
     color: readerColors.danger,

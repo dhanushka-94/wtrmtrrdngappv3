@@ -1,7 +1,7 @@
 import { ApiError, isMaintenanceError, isOfflineError } from '@/api/client';
 import { bulkSyncReadings, createBill, getRates, submitReading } from '@/api/readings';
 import type { MeterCondition, ReadingAccuracy, ServerBill, SubmitReadingResult } from '@/api/types';
-import { colomboTimestamp, todayInColombo } from '@/lib/format';
+import { colomboTimestamp } from '@/lib/format';
 import { isMaintenanceActive, maintenanceMessage } from '@/lib/maintenance';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import {
@@ -46,6 +46,8 @@ type IssueInput = {
   customerType: string;
   previousReading: number;
   currentReading: number;
+  /** YYYY-MM-DD. Today, or a date inside the earliest missed month (back-dated). */
+  readingDate: string;
   notes?: string;
   meterCondition: MeterCondition;
   readingAccuracy: ReadingAccuracy;
@@ -167,7 +169,7 @@ export async function issueReading(input: IssueInput, tariffs: TariffTable): Pro
   if (isMaintenanceActive()) {
     throw new ApiError(maintenanceMessage(), 503);
   }
-  const readingDate = todayInColombo();
+  const readingDate = input.readingDate;
   const store = await loadOfflineStore();
   const existing = store.queue.find(
     (item) => item.meterId === input.meterId && item.readingDate === readingDate && item.status !== 'synced',
