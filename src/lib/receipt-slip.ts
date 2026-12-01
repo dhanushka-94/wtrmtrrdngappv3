@@ -74,9 +74,10 @@ export function buildReceiptHtml(slip: ReceiptSlipData) {
 
 export function receiptPageSize(slip: ReceiptSlipData) {
   const wrapped = Math.ceil((slip.address.length + slip.customerName.length) / 22);
-  const outstandingMm = slip.outstanding != null ? 16 : 0;
-  const readerMm = slip.readerName || slip.readerPhone ? 18 : 0;
-  const heightMm = 320 + wrapped * 5 + outstandingMm + readerMm;
+  const outstandingMm = slip.outstanding != null ? 12 : 0;
+  const readerMm = slip.readerName || slip.readerPhone ? 14 : 0;
+  // Shorter base height: bilingual labels share one line (English · Tamil).
+  const heightMm = 250 + wrapped * 5 + outstandingMm + readerMm;
   return {
     width: mmToPrintPx(RECEIPT_PAPER_MM),
     height: mmToPrintPx(heightMm),
@@ -154,13 +155,15 @@ function receiptHtml(slip: ReceiptSlipData, heightMm: number) {
       padding: 3px 4px;
       text-align: center;
     }
-    .section-title { font-size: 9px; font-weight: 800; letter-spacing: 0.4px; display: block; }
-    .section-alt { font-size: 8px; display: block; line-height: 1.15; }
+    .section-title { font-size: 9px; font-weight: 800; letter-spacing: 0.4px; }
+    .section-alt { font-size: 8px; font-weight: 600; }
     .section-body { padding: 3px 4px 4px; }
     .due { margin-top: 3px; }
     .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 3px; margin-top: 2px; }
-    .en { display: block; line-height: 1.2; }
-    .si, .ta { display: block; font-size: 8px; line-height: 1.15; }
+    .en { line-height: 1.2; }
+    .ta { font-size: 8px; line-height: 1.15; }
+    .bilingual { white-space: normal; }
+    .sep { font-size: 8px; opacity: 0.7; }
     .right { text-align: right; white-space: nowrap; font-weight: 700; }
     .strong { font-size: 11px; font-weight: 700; }
     .footer {
@@ -225,10 +228,9 @@ function readerBlock(slip: ReceiptSlipData, copy: typeof receiptCopy) {
 
 function section(title: ReceiptLabel, body: string, emphasize = false) {
   const klass = emphasize ? 'section pay' : 'section';
-  const ta = title.ta ? `<span class="section-alt">${escapeHtml(title.ta)}</span>` : '';
   return `<div class="${klass}">
     <div class="section-head">
-      <span class="section-title">${escapeHtml(title.en)}</span>${ta}
+      <span class="section-title bilingual">${bilingualHtml(title)}</span>
     </div>
     <div class="section-body">${body}</div>
   </div>`;
@@ -236,18 +238,25 @@ function section(title: ReceiptLabel, body: string, emphasize = false) {
 
 function trilingual(label: ReceiptLabel, center: boolean, notice = false) {
   const klass = [center ? 'center' : '', notice ? 'notice' : ''].filter(Boolean).join(' ');
-  const ta = label.ta ? `<span class="ta">${escapeHtml(label.ta)}</span>` : '';
-  return `<p class="${klass}"><span class="en">${escapeHtml(label.en)}</span>${ta}</p>`;
+  if (label.ta && shouldStackBilingual(label)) {
+    return `<p class="${klass}"><span class="en">${escapeHtml(label.en)}</span><span class="ta">${escapeHtml(label.ta)}</span></p>`;
+  }
+  return `<p class="${klass}"><span class="en bilingual">${bilingualHtml(label)}</span></p>`;
 }
 
 function row(label: ReceiptLabel, value: string, strong = false) {
-  const lines = [
-    `<span class="en">${escapeHtml(label.en)}</span>`,
-    label.ta ? `<span class="ta">${escapeHtml(label.ta)}</span>` : '',
-  ].join('');
   const amount = escapeHtml(value);
   const klass = strong ? 'strong' : '';
-  return `<div class="row ${klass}"><span>${lines}</span><span class="right">${amount}</span></div>`;
+  return `<div class="row ${klass}"><span class="bilingual">${bilingualHtml(label)}</span><span class="right">${amount}</span></div>`;
+}
+
+function bilingualHtml(label: ReceiptLabel) {
+  if (!label.ta) return escapeHtml(label.en);
+  return `${escapeHtml(label.en)} <span class="sep">·</span> <span class="ta">${escapeHtml(label.ta)}</span>`;
+}
+
+function shouldStackBilingual(label: ReceiptLabel) {
+  return label.en.length > 42 || (label.ta?.length ?? 0) > 36;
 }
 
 function escapeHtml(value: string) {

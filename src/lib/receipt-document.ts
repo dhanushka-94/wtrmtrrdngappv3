@@ -8,7 +8,8 @@ import type { ReceiptSlipData } from '@/lib/receipt-slip';
 /**
  * Lines for the direct Bluetooth print. Same sections, order and wording as the on-screen
  * preview (`ReceiptSlip`). The phone draws them as an image, so English and Tamil both print.
- * Sinhala is not included.
+ * Short labels put English and Tamil on one line (`English · Tamil`) to save paper. Long notices
+ * stay stacked. Sinhala is not included.
  */
 export function buildReceiptDocument(slip: ReceiptSlipData): PrintLine[] {
   const copy = receiptCopy;
@@ -121,7 +122,7 @@ function centred(text: string, options: { bold?: boolean; big?: boolean } = {}):
   return { t: text, a: 'c', ...(options.bold ? { b: true } : {}), ...(options.big ? { s: 'big' as const } : {}) };
 }
 
-/** Bordered section: centred title (English, Tamil below), a divider, then the body. */
+/** Bordered section: centred title (English · Tamil), a divider, then the body. */
 function section(title: ReceiptLabel, body: PrintLine[], options: { heavy?: boolean } = {}): PrintLine[] {
   return [
     { box: 'start', ...(options.heavy ? { heavy: true } : {}) },
@@ -132,24 +133,40 @@ function section(title: ReceiptLabel, body: PrintLine[], options: { heavy?: bool
   ];
 }
 
-/** English line, with the Tamil label on the next line in small text. */
+/** Short bilingual label on one line. Long notices stay English then Tamil underneath. */
 function labelled(label: ReceiptLabel, options: { centred?: boolean; bold?: boolean; small?: boolean } = {}): PrintLine[] {
   const align = options.centred ? { a: 'c' as const } : {};
-  const lines: PrintLine[] = [
+  if (label.ta && shouldStackBilingual(label)) {
+    return [
+      {
+        t: label.en,
+        ...align,
+        ...(options.bold ? { b: true } : {}),
+        ...(options.small ? { s: 'small' as const } : {}),
+      },
+      { t: label.ta, s: 'small', ...align },
+    ];
+  }
+  return [
     {
-      t: label.en,
+      t: bilingualInline(label),
       ...align,
       ...(options.bold ? { b: true } : {}),
       ...(options.small ? { s: 'small' as const } : {}),
     },
   ];
-  if (label.ta) lines.push({ t: label.ta, s: 'small', ...align });
-  return lines;
 }
 
-/** Label on the left and value on the right; Tamil label underneath. */
+/** Label on the left and value on the right; English · Tamil on one line. */
 function pair(label: ReceiptLabel, value: string, options: { bold?: boolean } = {}): PrintLine[] {
-  const lines: PrintLine[] = [{ t: label.en, r: value, ...(options.bold ? { b: true } : {}) }];
-  if (label.ta) lines.push({ t: label.ta, s: 'small' });
-  return lines;
+  return [{ t: bilingualInline(label), r: value, ...(options.bold ? { b: true } : {}) }];
+}
+
+function bilingualInline(label: ReceiptLabel) {
+  return label.ta ? `${label.en} · ${label.ta}` : label.en;
+}
+
+/** Long sentences wrap badly side-by-side on 58mm, so keep them stacked. */
+function shouldStackBilingual(label: ReceiptLabel) {
+  return label.en.length > 42 || (label.ta?.length ?? 0) > 36;
 }

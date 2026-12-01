@@ -6,6 +6,13 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.30',
+    date: '2 Dec 2026',
+    notes: [
+      'Bill print and on-screen preview put short English and Tamil labels on one line (English · Tamil) to use less paper; long notices stay stacked.',
+    ],
+  },
+  {
     version: '2.0.29',
     date: '1 Dec 2026',
     notes: [

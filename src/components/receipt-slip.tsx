@@ -121,8 +121,7 @@ function Section({
   return (
     <View style={[styles.section, emphasize && styles.sectionEmphasize]}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>{title.en}</Text>
-        {title.ta ? <Text style={styles.sectionTitleAlt}>{title.ta}</Text> : null}
+        <Text style={styles.sectionTitle}>{bilingualText(title)}</Text>
       </View>
       <View style={styles.sectionBody}>{children}</View>
     </View>
@@ -142,23 +141,35 @@ function Trilingual({
   notice?: boolean;
   tight?: boolean;
 }) {
+  const stack = Boolean(label.ta && shouldStackBilingual(label));
   return (
     <View style={[center ? styles.centerBlock : styles.leftBlock, tight && styles.tightBlock]}>
-      <Text
-        style={[
-          notice ? styles.notice : styles.english,
-          center && styles.centerText,
-          strong && styles.strong,
-          tight && styles.tightText,
-        ]}
-      >
-        {label.en}
-      </Text>
-      {label.ta ? (
-        <Text style={[notice ? styles.notice : styles.secondary, center && styles.centerText, tight && styles.tightSecondary]}>
-          {label.ta}
+      {stack ? (
+        <>
+          <Text
+            style={[
+              notice ? styles.notice : styles.english,
+              center && styles.centerText,
+              strong && styles.strong,
+              tight && styles.tightText,
+            ]}>
+            {label.en}
+          </Text>
+          <Text style={[notice ? styles.notice : styles.secondary, center && styles.centerText, tight && styles.tightSecondary]}>
+            {label.ta}
+          </Text>
+        </>
+      ) : (
+        <Text
+          style={[
+            notice ? styles.notice : styles.english,
+            center && styles.centerText,
+            strong && styles.strong,
+            tight && styles.tightText,
+          ]}>
+          {bilingualText(label)}
         </Text>
-      ) : null}
+      )}
     </View>
   );
 }
@@ -166,13 +177,18 @@ function Trilingual({
 function SlipRow({ label, value, strong }: { label: ReceiptLabel; value: string; strong?: boolean }) {
   return (
     <View style={styles.row}>
-      <View style={styles.rowLabel}>
-        <Text style={[styles.english, strong && styles.strong]}>{label.en}</Text>
-        {label.ta ? <Text style={styles.secondary}>{label.ta}</Text> : null}
-      </View>
+      <Text style={[styles.rowLabel, styles.english, strong && styles.strong]}>{bilingualText(label)}</Text>
       <Text style={[styles.rowValue, strong && styles.strong]}>{value}</Text>
     </View>
   );
+}
+
+function bilingualText(label: ReceiptLabel) {
+  return label.ta ? `${label.en} · ${label.ta}` : label.en;
+}
+
+function shouldStackBilingual(label: ReceiptLabel) {
+  return label.en.length > 42 || (label.ta?.length ?? 0) > 36;
 }
 
 const styles = StyleSheet.create({
@@ -221,12 +237,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.6,
-    textAlign: 'center',
-  },
-  sectionTitleAlt: {
-    color: '#000000',
-    fontSize: 10,
-    lineHeight: 12,
     textAlign: 'center',
   },
   sectionBody: {
