@@ -7,6 +7,7 @@ import type { RouteCustomer } from '@/api/types';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { materialCard, readerColors } from '@/components/reader-ui';
 import { cycleLabel, previousCycle, shortCycleLabel } from '@/lib/billing-cycle';
+import { isDisconnectedCustomer } from '@/lib/customer-status';
 import { localCyclesByCustomer, routeCustomerMissedCycles, routeCustomerStatus } from '@/lib/reading-status';
 import { useSession } from '@/state/session';
 import { loadOfflineStore } from '@/storage/offline';
@@ -27,7 +28,10 @@ export default function MissedScreen() {
         const local = localCyclesByCustomer(saved.bills, saved.queue);
         const report = saved.missedMonth ?? null;
         const missed: MissedRow[] = (saved.route?.customers ?? [])
-          .filter((customer) => routeCustomerStatus(customer, local, report) === 'missed')
+          .filter(
+            (customer) =>
+              routeCustomerStatus(customer, local, report) === 'missed' && !isDisconnectedCustomer(customer),
+          )
           .map((customer) => ({ customer, months: routeCustomerMissedCycles(customer, local, report) }))
           .sort((a, b) => b.months.length - a.months.length || a.customer.name.localeCompare(b.customer.name));
         setRows(missed);
@@ -110,28 +114,31 @@ const MissedCustomerRow = memo(function MissedCustomerRow({
   months: string[];
   onOpen: (id: number) => void;
 }) {
+  const disconnected = isDisconnectedCustomer(customer);
   return (
     <Pressable
       accessibilityRole="button"
       android_ripple={{ color: readerColors.primaryContainer }}
       onPress={() => onOpen(customer.id)}
-      style={[materialCard, styles.row]}>
+      style={[materialCard, styles.row, disconnected && styles.rowDisconnected]}>
       <ProfileAvatar uri={customer.profile_photo_url} name={customer.name} size={48} accessibilityLabel={`${customer.name} photo`} />
       <View style={styles.rowBody}>
-        <Text style={styles.name}>{customer.name}</Text>
-        <Text style={styles.meter}>{customer.meter?.meter_number ?? 'No active meter'}</Text>
+        <Text style={[styles.name, disconnected && styles.nameDisconnected]}>{customer.name}</Text>
+        <Text style={[styles.meter, disconnected && styles.nameDisconnected]}>
+          {customer.meter?.meter_number ?? 'No active meter'}
+        </Text>
         <Text style={styles.address} numberOfLines={2}>
           {customer.address}
         </Text>
-        <Text style={styles.account}>{customer.connection_number}</Text>
+        <Text style={[styles.account, disconnected && styles.nameDisconnected]}>{customer.connection_number}</Text>
       </View>
       <View style={styles.side}>
-        <View style={styles.pill}>
-          <Text style={styles.pillText}>
-            {months.length} month{months.length === 1 ? '' : 's'}
+        <View style={[styles.pill, disconnected && styles.pillDisconnected]}>
+          <Text style={[styles.pillText, disconnected && styles.nameDisconnected]}>
+            {disconnected ? 'Disconnected' : `${months.length} month${months.length === 1 ? '' : 's'}`}
           </Text>
         </View>
-        <Text style={styles.sideLabel}>Missed</Text>
+        <Text style={[styles.sideLabel, disconnected && styles.nameDisconnected]}>{disconnected ? 'Supply off' : 'Missed'}</Text>
         <Text style={styles.sideValue}>{missedMonthsText(months)}</Text>
       </View>
     </Pressable>
@@ -178,6 +185,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     padding: 16,
   },
+  rowDisconnected: {
+    backgroundColor: readerColors.dangerContainer,
+  },
   rowBody: {
     flex: 1,
   },
@@ -185,6 +195,9 @@ const styles = StyleSheet.create({
     color: readerColors.text,
     fontSize: 16,
     fontWeight: '500',
+  },
+  nameDisconnected: {
+    color: readerColors.danger,
   },
   meter: {
     color: readerColors.text,
@@ -210,6 +223,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 3,
+  },
+  pillDisconnected: {
+    backgroundColor: '#FFFFFF',
   },
   pillText: {
     color: readerColors.danger,

@@ -199,6 +199,10 @@ export async function saveCustomerDetail(detail: CustomerDetail) {
       listed.customer_type = detail.customer.customer_type;
       listed.profile_photo_url = detail.customer.profile_photo_url ?? null;
       listed.wallet_balance = detail.customer.wallet_balance ?? null;
+      listed.status = detail.customer.status;
+      listed.billing_status = detail.customer.billing_status ?? listed.billing_status ?? null;
+      listed.connection_status = detail.customer.connection_status ?? listed.connection_status ?? null;
+      listed.is_disconnected = detail.customer.is_disconnected ?? listed.is_disconnected ?? null;
       if (detail.meter) listed.meter = detail.meter;
     }
   });
@@ -232,6 +236,9 @@ export async function cachedCustomer(customerId: number): Promise<CustomerDetail
       phone: listed.phone,
       profile_photo_url: listed.profile_photo_url ?? null,
       status: listed.status,
+      billing_status: listed.billing_status ?? null,
+      connection_status: listed.connection_status ?? null,
+      is_disconnected: listed.is_disconnected ?? null,
       customer_type: listed.customer_type ?? '',
       wallet_balance: listed.wallet_balance ?? null,
     },

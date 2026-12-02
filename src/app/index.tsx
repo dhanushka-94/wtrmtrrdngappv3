@@ -20,6 +20,7 @@ import { currentCycle, cycleLabel, previousCycle } from '@/lib/billing-cycle';
 import { ALL_DIVISIONS, buildDivisionOptions, customerDivisionKey, validDivisionFilter } from '@/lib/divisions';
 import { formatDisplayDate, formatLkr, formatReading } from '@/lib/format';
 import { isSuperAdmin } from '@/lib/roles';
+import { isDisconnectedCustomer } from '@/lib/customer-status';
 import { localCyclesByCustomer, routeCustomerStatus, type ReadStatus } from '@/lib/reading-status';
 import { useSession } from '@/state/session';
 import { loadOfflineStore, markReadingsUploaded, pendingReadings, saveDivisions, saveMissedMonth, saveRoute } from '@/storage/offline';
@@ -314,12 +315,19 @@ export default function RouteScreen() {
     for (const customer of allCustomers) map.set(customer.id, routeCustomerStatus(customer, localCycles, missedMonth));
     return map;
   }, [allCustomers, localCycles, missedMonth]);
-  // Missed customers are listed under "Missed readings" in the menu, not on the home list.
+  // Missed customers go under "Missed readings", except disconnected ones stay on the home list in red.
   const activeCustomers = useMemo(
-    () => allCustomers.filter((customer) => statusById.get(customer.id) !== 'missed'),
+    () =>
+      allCustomers.filter((customer) => {
+        if (statusById.get(customer.id) !== 'missed') return true;
+        return isDisconnectedCustomer(customer);
+      }),
     [allCustomers, statusById],
   );
-  const missedCount = allCustomers.length - activeCustomers.length;
+  const missedCount = useMemo(
+    () => allCustomers.filter((customer) => statusById.get(customer.id) === 'missed' && !isDisconnectedCustomer(customer)).length,
+    [allCustomers, statusById],
+  );
   const divisionOptions = useMemo(() => buildDivisionOptions(activeCustomers, divisionList), [activeCustomers, divisionList]);
   const activeDivision =
     divisionFilter === ALL_DIVISIONS || divisionOptions.some((option) => option.key === divisionFilter) ? divisionFilter : ALL_DIVISIONS;
@@ -336,18 +344,29 @@ export default function RouteScreen() {
       }),
     [activeCustomers, activeDivision, needle],
   );
-  const readCustomers = useMemo(() => customers.filter((customer) => statusById.get(customer.id) === 'read'), [customers, statusById]);
-  const pendingCustomers = useMemo(() => customers.filter((customer) => statusById.get(customer.id) !== 'read'), [customers, statusById]);
-  const sections = useMemo(
-    () =>
-      (
-        [
-          readingFilter === 'read' ? null : { key: 'pending', title: 'Pending to read', data: pendingCustomers },
-          readingFilter === 'pending' ? null : { key: 'read', title: 'Read this month', data: readCustomers },
-        ] as const
-      ).flatMap((section) => (section ? [section] : [])),
-    [pendingCustomers, readCustomers, readingFilter],
+  const disconnectedCustomers = useMemo(() => customers.filter((customer) => isDisconnectedCustomer(customer)), [customers]);
+  const readCustomers = useMemo(
+    () => customers.filter((customer) => statusById.get(customer.id) === 'read' && !isDisconnectedCustomer(customer)),
+    [customers, statusById],
   );
+  const pendingCustomers = useMemo(
+    () => customers.filter((customer) => statusById.get(customer.id) !== 'read' && !isDisconnectedCustomer(customer)),
+    [customers, statusById],
+  );
+  const sections = useMemo(() => {
+    if (readingFilter === 'disconnected') {
+      return [{ key: 'disconnected', title: 'Disconnected', data: disconnectedCustomers }];
+    }
+    return (
+      [
+        readingFilter === 'read' ? null : { key: 'pending', title: 'Pending to read', data: pendingCustomers },
+        readingFilter === 'all' && disconnectedCustomers.length > 0
+          ? { key: 'disconnected', title: 'Disconnected', data: disconnectedCustomers }
+          : null,
+        readingFilter === 'pending' ? null : { key: 'read', title: 'Read this month', data: readCustomers },
+      ] as const
+    ).flatMap((section) => (section ? [section] : []));
+  }, [disconnectedCustomers, pendingCustomers, readCustomers, readingFilter]);
 
   if (status !== 'signedIn' || !token) {
     return <Redirect href="/login" />;
@@ -441,6 +460,14 @@ export default function RouteScreen() {
                 selected={readingFilter === 'read'}
                 onPress={() => setReadingFilter('read')}
               />
+              {disconnectedCustomers.length > 0 ? (
+                <FilterChip
+                  label="Off"
+                  count={disconnectedCustomers.length}
+                  selected={readingFilter === 'disconnected'}
+                  onPress={() => setReadingFilter('disconnected')}
+                />
+              ) : null}
             </View>
             {missedCount > 0 ? (
               <Pressable accessibilityRole="button" onPress={openMissed} style={styles.missedBanner}>
@@ -591,32 +618,43 @@ const CustomerRow = memo(function CustomerRow({
 }) {
   const wallet = Number(customer.wallet_balance);
   const hasWallet = Number.isFinite(wallet) && wallet > 0;
+  const disconnected = isDisconnectedCustomer(customer);
   const read = status === 'read';
-  const pill = read
-    ? { style: styles.statusRead, textStyle: styles.statusReadText, label: 'Read' }
-    : { style: styles.statusPending, textStyle: styles.statusPendingText, label: 'Pending' };
+  const pill = disconnected
+    ? { style: styles.statusDisconnected, textStyle: styles.statusDisconnectedText, label: 'Disconnected' }
+    : read
+      ? { style: styles.statusRead, textStyle: styles.statusReadText, label: 'Read' }
+      : { style: styles.statusPending, textStyle: styles.statusPendingText, label: 'Pending' };
   return (
     <Pressable
       accessibilityRole="button"
       android_ripple={{ color: readerColors.primaryContainer }}
       onPress={() => onOpen(customer.id)}
-      style={[materialCard, styles.row]}>
+      style={[materialCard, styles.row, disconnected && styles.rowDisconnected]}>
       <ProfileAvatar uri={customer.profile_photo_url} name={customer.name} size={48} accessibilityLabel={`${customer.name} photo`} />
       <View style={styles.rowBody}>
-        <Text style={styles.name}>{customer.name}</Text>
-        <Text style={styles.meter}>{customer.meter?.meter_number ?? 'No active meter'}</Text>
+        <Text style={[styles.name, disconnected && styles.nameDisconnected]}>{customer.name}</Text>
+        <Text style={[styles.meter, disconnected && styles.nameDisconnected]}>
+          {customer.meter?.meter_number ?? 'No active meter'}
+        </Text>
         <Text style={styles.address} numberOfLines={2}>
           {customer.address}
         </Text>
-        <Text style={styles.account}>{customer.connection_number}</Text>
+        <Text style={[styles.account, disconnected && styles.nameDisconnected]}>{customer.connection_number}</Text>
         {hasWallet ? <Text style={styles.wallet}>Outstanding {formatLkr(-wallet)}</Text> : null}
       </View>
       <View style={styles.readingCol}>
         <View style={[styles.statusPill, pill.style]}>
           <Text style={[styles.statusText, pill.textStyle]}>{pill.label}</Text>
         </View>
-        <Text style={styles.readingLabel}>{read ? 'This month' : 'Previous'}</Text>
-        <Text style={styles.reading}>{formatReading(customer.meter?.current_reading)}</Text>
+        {!disconnected ? (
+          <>
+            <Text style={styles.readingLabel}>{read ? 'This month' : 'Previous'}</Text>
+            <Text style={styles.reading}>{formatReading(customer.meter?.current_reading)}</Text>
+          </>
+        ) : (
+          <Text style={[styles.readingLabel, styles.nameDisconnected]}>Supply off</Text>
+        )}
       </View>
     </Pressable>
   );
@@ -635,7 +673,7 @@ function FilterChip({ label, count, selected, onPress }: { label: string; count:
   );
 }
 
-type ReadingFilter = 'all' | 'pending' | 'read';
+type ReadingFilter = 'all' | 'pending' | 'read' | 'disconnected';
 
 const scanMark = StyleSheet.create({
   box: {
@@ -916,6 +954,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     padding: 16,
   },
+  rowDisconnected: {
+    backgroundColor: readerColors.dangerContainer,
+  },
   rowBody: {
     flex: 1,
   },
@@ -923,6 +964,9 @@ const styles = StyleSheet.create({
     color: readerColors.text,
     fontSize: 16,
     fontWeight: '500',
+  },
+  nameDisconnected: {
+    color: readerColors.danger,
   },
   readingCol: {
     alignItems: 'flex-end',
@@ -939,6 +983,9 @@ const styles = StyleSheet.create({
   statusPending: {
     backgroundColor: readerColors.warningContainer,
   },
+  statusDisconnected: {
+    backgroundColor: '#FFFFFF',
+  },
   statusText: {
     fontSize: 11,
     fontWeight: '700',
@@ -948,6 +995,9 @@ const styles = StyleSheet.create({
   },
   statusPendingText: {
     color: readerColors.warning,
+  },
+  statusDisconnectedText: {
+    color: readerColors.danger,
   },
   readingLabel: {
     color: readerColors.muted,

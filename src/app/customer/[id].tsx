@@ -42,6 +42,7 @@ import {
   todayInColombo,
 } from '@/lib/format';
 import { printReceipt58, type ReceiptSlipData } from '@/lib/receipt-slip';
+import { isDisconnectedCustomer } from '@/lib/customer-status';
 import { customerReadState, localCyclesByCustomer } from '@/lib/reading-status';
 import { consumptionBetween, priceConsumption, type PriceResult, type TariffTable } from '@/lib/tariff';
 import { useSession } from '@/state/session';
@@ -552,12 +553,13 @@ export default function CustomerScreen() {
   const netOutstanding = Math.round((billsOutstanding - walletBalance) * 100) / 100;
   const showOutstanding = outstanding != null || walletBalance > 0;
   const isCredit = netOutstanding < 0;
+  const disconnected = isDisconnectedCustomer(detail.customer);
 
   return (
     <>
     <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}>
       <ConnectionStrip />
-      <View style={[materialCard, styles.identity]}>
+      <View style={[materialCard, styles.identity, disconnected && styles.identityDisconnected]}>
         <View style={styles.identityTop}>
           <ProfileAvatar
             uri={detail.customer.profile_photo_url}
@@ -566,12 +568,17 @@ export default function CustomerScreen() {
             accessibilityLabel={`${detail.customer.name} photo`}
           />
           <View style={styles.identityCopy}>
-            <Text style={styles.name}>{detail.customer.name}</Text>
-            <Text style={styles.account}>{detail.customer.connection_number}</Text>
+            <Text style={[styles.name, disconnected && styles.nameDisconnected]}>{detail.customer.name}</Text>
+            <Text style={[styles.account, disconnected && styles.nameDisconnected]}>{detail.customer.connection_number}</Text>
           </View>
         </View>
         <Text style={styles.address}>{detail.customer.address}</Text>
         {detail.customer.phone ? <Text style={styles.meta}>{detail.customer.phone}</Text> : null}
+        {disconnected ? (
+          <View style={styles.disconnectedPill}>
+            <Text style={styles.disconnectedText}>Disconnected</Text>
+          </View>
+        ) : null}
         {detail.customer.customer_type ? (
           <View style={styles.typePill}>
             <Text style={styles.typeText}>{detail.customer.customer_type}</Text>
@@ -1043,6 +1050,25 @@ const styles = StyleSheet.create({
     color: readerColors.text,
     fontSize: 24,
     fontWeight: '400',
+  },
+  nameDisconnected: {
+    color: readerColors.danger,
+  },
+  identityDisconnected: {
+    backgroundColor: readerColors.dangerContainer,
+  },
+  disconnectedPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 8,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  disconnectedText: {
+    color: readerColors.danger,
+    fontSize: 13,
+    fontWeight: '700',
   },
   account: {
     color: readerColors.primary,

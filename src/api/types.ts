@@ -101,6 +101,9 @@ export type RouteCustomer = {
   last_reading: LastReading | null;
   reading_status?: ReadingStatus | null;
   status: string;
+  billing_status?: string | null;
+  connection_status?: string | null;
+  is_disconnected?: boolean | null;
 };
 
 export type TodayRoute = {
@@ -134,6 +137,9 @@ export type CustomerDetail = {
     email?: string | null;
     profile_photo_url?: string | null;
     status: string;
+    billing_status?: string | null;
+    connection_status?: string | null;
+    is_disconnected?: boolean | null;
     customer_type: string;
     wallet_balance?: number | string | null;
   };
@@ -273,6 +279,10 @@ export type QrScanResult = {
     address?: string;
     phone?: string | null;
     profile_photo_url?: string | null;
+    status?: string | null;
+    billing_status?: string | null;
+    connection_status?: string | null;
+    is_disconnected?: boolean | null;
   };
 };
 

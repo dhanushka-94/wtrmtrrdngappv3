@@ -6,6 +6,13 @@ export type ChangelogRelease = {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.0.31',
+    date: '2 Dec 2026',
+    notes: [
+      'Disconnected customers stay on the home list in red (they are no longer hidden under Missed readings) and show a Disconnected label on the customer screen.',
+    ],
+  },
+  {
     version: '2.0.30',
     date: '2 Dec 2026',
     notes: [
